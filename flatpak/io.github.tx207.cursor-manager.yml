@@ -39,5 +39,7 @@ modules:
       - install -Dm644 data/io.github.tx207.cursor-manager.metainfo.xml ${FLATPAK_DEST}/share/metainfo/io.github.tx207.cursor-manager.metainfo.xml
       - install -Dm644 data/icons/hicolor/scalable/apps/io.github.tx207.cursor-manager.svg ${FLATPAK_DEST}/share/icons/hicolor/scalable/apps/io.github.tx207.cursor-manager.svg
     sources:
-      - type: dir
-        path: ..
+      - type: git
+        url: https://github.com/tx207/cursor-manager.git
+        tag: v1.0.0
+        commit: 439d24bdf801cfbbf925b33a69baab39d3e5ba33                                  
