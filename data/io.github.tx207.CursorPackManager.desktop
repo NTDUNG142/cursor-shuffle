@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=CursorPack Manager
+Comment=Manage, preview, and rotate Xcursor themes on GNOME & Linux
+Exec=cursorpack-manager
+Icon=io.github.tx207.CursorPackManager
+Terminal=false
+Categories=Settings;DesktopSettings;Utility;
+Keywords=cursor;mouse;pointer;xcursor;theme;gnome;
+StartupNotify=true

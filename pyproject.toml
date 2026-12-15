@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cursorpack-manager"
+version = "1.0.0"
+description = "Manage, preview, and rotate Xcursor themes on Linux desktops with first-class GNOME and Flatpak support"
+readme = "README.md"
+license = {text = "GPL-3.0-only"}
+requires-python = ">=3.10"
+authors = [
+    {name = "tx207"}
+]
+dependencies = [
+    "PySide6>=6.6"
+]
+
+[project.gui-scripts]
+cursorpack-manager = "cursorpack_manager.app:main"
+
+[tool.setuptools.packages.find]
+include = ["cursorpack_manager*"]
