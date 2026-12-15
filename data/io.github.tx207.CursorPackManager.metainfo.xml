@@ -17,7 +17,7 @@
     </ul>
   </description>
   <launchable type="desktop-id">io.github.tx207.CursorPackManager.desktop</launchable>
-  <url type="homepage">https://github.com/tx207/cursorpack-manager</url>
+  <url type="homepage">https://github.com/tx207/cursor-manager</url>
   <provides>
     <binary>cursorpack-manager</binary>
   </provides>
