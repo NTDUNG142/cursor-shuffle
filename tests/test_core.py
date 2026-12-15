@@ -17,6 +17,7 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QEvent, QPoint, QRect, Qt
+from PySide6.QtGui import QImage, QPainter
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QListWidget, QListWidgetItem
@@ -85,9 +86,22 @@ class TestCursorPackManager(unittest.TestCase):
 
         self.assertEqual(item.checkState(), Qt.CheckState.Checked)
 
-        checkbox_rect = ThemeItemDelegate(library)._checkbox_rect(row_rect)
+        delegate = ThemeItemDelegate(library)
+        checkbox_rect = delegate._checkbox_rect(row_rect.adjusted(2, 2, -2, -2))
         self.assertEqual(checkbox_rect.width(), 16)
         self.assertEqual(checkbox_rect.height(), 16)
+
+        image = QImage(library.viewport().size(), QImage.Format.Format_ARGB32)
+        image.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(image)
+        library.viewport().render(painter, QPoint(0, 0))
+        painter.end()
+        blue_pixels = sum(
+            image.pixelColor(x, y).name() == "#3584e4"
+            for y in range(checkbox_rect.top(), checkbox_rect.bottom() + 1)
+            for x in range(checkbox_rect.left(), checkbox_rect.right() + 1)
+        )
+        self.assertGreater(blue_pixels, 0, "checked state must be visible in the checkbox")
         library.close()
 
     def test_xcursor_binary_parse(self) -> None:

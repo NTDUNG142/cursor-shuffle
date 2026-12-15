@@ -535,7 +535,7 @@ class ThemeItemDelegate(QStyledItemDelegate):
         # Checkbox indicator
         cb_rect = self._checkbox_rect(rect)
         check_state = index.data(Qt.ItemDataRole.CheckStateRole)
-        is_checked = check_state == Qt.CheckState.Checked
+        is_checked = check_state == Qt.CheckState.Checked.value
         painter.setBrush(QColor("#3584e4") if is_checked else QColor("#16181d"))
         painter.setPen(QPen(QColor("#4c8ed9") if is_checked else QColor("#525b6c"), 1))
         painter.drawRoundedRect(cb_rect, 4, 4)
