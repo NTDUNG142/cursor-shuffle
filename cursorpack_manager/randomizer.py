@@ -31,6 +31,8 @@ def default_settings() -> dict:
         "close_behavior": "auto",  # "auto" | "tray" | "minimize" | "quit"
         "preview_inherit_parent": True,
         "instant_size_apply": True,
+        "cursor_mappings": {},
+        "custom_cursor_base_id": "",
         "language": "auto",  # "auto" | "vi" | "en"
     }
 

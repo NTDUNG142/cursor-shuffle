@@ -141,7 +141,10 @@ def apply_theme(theme_id: str, size: int) -> tuple[bool, list[str]]:
     # 1. GNOME / Cinnamon / MATE via gsettings (works inside Flatpak with ca.desrt.dconf permission)
     if any(de in env for de in ("gnome", "cinnamon", "mate")) or shutil.which("gsettings"):
         if "gnome" in env:
-            theme = next((item for item in scan_themes() if item["id"] == theme_id), None)
+            theme = next(
+                (item for item in scan_themes(include_custom=True) if item["id"] == theme_id),
+                None,
+            )
             if theme:
                 data_home = HOME / ".local" / "share" if IS_FLATPAK else XDG_DATA_HOME
                 compatible, message = ensure_scalable_cursor_theme(

@@ -4,6 +4,7 @@
 
 ## Tính năng nổi bật
 - **Xem trước con trỏ trực tiếp (Live Animated Preview):** Hỗ trợ cả con trỏ động nhiều khung hình (`.Xcur`), nền caro sáng/tối, và kế thừa con trỏ từ theme cha (`Inherits=`).
+- **Tùy chỉnh từng loại cursor:** Gõ trực tiếp vào hai hộp chọn để tìm loại cursor/hình thay thế; lưới cuộn vẫn xem trước toàn bộ cursor. **Mặc định** khôi phục loại đang chọn, còn **Khôi phục gốc** xóa mọi tùy chỉnh. Theme gốc không bị sửa.
 - **Thuật toán Shuffle Bag chống lặp:** Xoay vòng ngẫu nhiên qua toàn bộ các pack được tick chọn trước khi lặp lại chu kỳ mới.
 - **Công tắc tích hợp hệ thống 2 chiều:**
   - Tự khởi động nền khi đăng nhập GNOME (`--background` / XDG Autostart / Background Portal).

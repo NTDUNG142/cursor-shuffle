@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+import hashlib
 import json
 import os
 import struct
@@ -18,20 +19,29 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QListWidgetItem
 
 from cursorpack_manager.archive_safe import (
     export_theme_zip,
     extract_themes_safely,
     validate_internal_symlinks,
 )
+from cursorpack_manager.cursor_customization import generate_custom_cursor_theme
 from cursorpack_manager.i18n import Translator
 from cursorpack_manager.gnome_cursor_theme import ensure_scalable_cursor_theme
 from cursorpack_manager.platform_backend import apply_theme, run as run_platform_command
-from cursorpack_manager.randomizer import compute_next_random, load_settings_file, save_settings_file
-from cursorpack_manager.ui import CursorPreviewWidget
+from cursorpack_manager import ui as ui_module
+from cursorpack_manager.randomizer import (
+    compute_next_random,
+    default_settings,
+    load_settings_file,
+    save_settings_file,
+)
+from cursorpack_manager.ui import CursorPreviewWidget, MainWindow
 from cursorpack_manager.xcursor import (
+    convert_ani_to_xcursor,
     get_system_theme_dirs,
+    load_theme_info,
     parse_xcursor,
     resolve_theme_inheritance_chain,
 )
@@ -45,6 +55,30 @@ def make_synthetic_xcursor(path: Path, size: int = 16) -> None:
     chunk_hdr = struct.pack("<IIIIIIIII", 36, 0xFFFD0002, size, 1, size, size, 2, 2, 50)
     pixels = b"\x00\x80\xff\xff" * (size * size)
     path.write_bytes(header + toc + chunk_hdr + pixels)
+
+
+def make_synthetic_ani(path: Path, size: int = 16, n_frames: int = 2, delay: int = 50) -> None:
+    """Build a minimal valid RIFF/ACON animated cursor with n_frames 32bpp frames."""
+    row_bytes = ((size * 32 + 31) // 32) * 4
+    bmp_hdr = struct.pack(
+        "<IiiHHIIiiII",
+        40, size, size, 1, 32, 0, row_bytes * size, 0, 0, 0, 0,
+    )
+    pixels = b"\x00\x80\xff\xff" * (size * size)
+    frame_bytes = bmp_hdr + pixels
+
+    anih = struct.pack("<10I", 36, n_frames, n_frames, size, size, 32, 1, delay, 0, 0)
+    rates = struct.pack(f"<{n_frames}I", *[delay] * n_frames)
+    fram = struct.pack(f"<{n_frames}I", *[i for i in range(n_frames)])
+    icon = frame_bytes * n_frames
+
+    body = b""
+    for cid, cdata in ((b"anih", anih), (b"rate", rates), (b"fram", fram), (b"icon", icon)):
+        body += cid + struct.pack("<I", len(cdata)) + cdata
+        if len(cdata) & 1:
+            body += b"\x00"
+
+    path.write_bytes(b"RIFF" + struct.pack("<I", 4 + len(body)) + b"ACON" + body)
 
 
 class TestCursorPackManager(unittest.TestCase):
@@ -61,13 +95,44 @@ class TestCursorPackManager(unittest.TestCase):
             pix, xhot, yhot, delay = frames[0]
             self.assertEqual((pix.width(), pix.height(), xhot, yhot, delay), (24, 24, 2, 2, 50))
 
+    def test_ani_binary_parse(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            afile = Path(tmp) / "left_ptr.ani"
+            make_synthetic_ani(afile, size=24, n_frames=2, delay=3)
+            frames = parse_xcursor(afile, preferred_size=24)
+            self.assertEqual(len(frames), 2)
+            pix, xhot, yhot, delay = frames[0]
+            self.assertEqual((pix.width(), pix.height(), xhot, yhot, delay), (24, 24, 12, 12, 50))
+            pix1, _, _, delay1 = frames[1]
+            self.assertFalse(pix1.isNull())
+            self.assertEqual(delay1, 50)
+
+    def test_ani_non_acon_riff_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            afile = Path(tmp) / "not-ani.ani"
+            afile.write_bytes(b"RIFF" + struct.pack("<I", 0) + b"WAVE")
+            self.assertEqual(parse_xcursor(afile), [])
+
+    def test_ani_converts_to_xcursor(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            afile = Path(tmp) / "left_ptr.ani"
+            make_synthetic_ani(afile, size=24, n_frames=2, delay=3)
+            xcur = convert_ani_to_xcursor(afile)
+            self.assertTrue(xcur.startswith(b"Xcur"))
+            out = Path(tmp) / "left_ptr"
+            out.write_bytes(xcur)
+            frames = parse_xcursor(out, preferred_size=24)
+            self.assertEqual(len(frames), 2)
+            pix, xhot, yhot, delay = frames[0]
+            self.assertEqual((pix.width(), pix.height(), xhot, yhot, delay), (24, 24, 12, 12, 50))
+
     def test_cursor_preview_shows_all_files_and_scrolls(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             theme = Path(tmp) / "Demo"
             cursors = theme / "cursors"
             cursors.mkdir(parents=True)
             (theme / "index.theme").write_text("[Icon Theme]\nName=Demo\n")
-            for idx in range(15):
+            for idx in range(30):
                 make_synthetic_xcursor(cursors / f"cursor-{idx:02d}", size=16)
             os.symlink("cursor-00", cursors / "arrow")
             os.symlink("cursor-00", cursors / "left_ptr")
@@ -78,12 +143,188 @@ class TestCursorPackManager(unittest.TestCase):
             preview.show()
             self.app.processEvents()
 
-            names = [label.text() for _canvas, label in preview._tiles]
-            self.assertEqual(len(names), 17)
-            self.assertIn("arrow", names)
-            self.assertIn("left_ptr", names)
+            self.assertEqual(len(preview._tile_cursor_names), 32)
+            self.assertIn("arrow", preview._tile_cursor_names)
+            self.assertIn("left_ptr", preview._tile_cursor_names)
+            self.assertEqual(preview.target_selector.count(), 32)
+            self.assertIsNot(preview.target_selector.parentWidget(), preview._preview_content)
             self.assertGreater(preview._preview_scroll.verticalScrollBar().maximum(), 0)
+
+            self.assertTrue(preview.target_selector.isEditable())
+            self.assertTrue(preview.source_selector.isEditable())
+            self.assertLessEqual(preview.target_selector.maxVisibleItems(), 8)
+            for selector in (preview.target_selector, preview.source_selector):
+                selector.lineEdit().selectAll()
+                QTest.keyClicks(selector.lineEdit(), "cursor-29")
+            self.app.processEvents()
+            self.assertEqual(preview.target_selector.completer().completionCount(), 1)
+            self.assertEqual(preview.source_selector.completer().completionCount(), 1)
+            self.assertEqual(len(preview._tiles), 32)
+            self.assertTrue(
+                all(canvas.isVisible() and label.isVisible() for canvas, label in preview._tiles)
+            )
+            self.assertEqual(preview._mappings, {})
             preview.close()
+
+    def test_cursor_preview_mapping_updates_and_restores(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            theme = Path(tmp) / "Demo"
+            cursors = theme / "cursors"
+            cursors.mkdir(parents=True)
+            (theme / "index.theme").write_text("[Icon Theme]\nName=Demo\n")
+            make_synthetic_xcursor(cursors / "default", size=16)
+            make_synthetic_xcursor(cursors / "pointer", size=16)
+
+            preview = CursorPreviewWidget(Translator("en"), inherit_enabled=False)
+            changes: list[tuple[str, str]] = []
+            preview.mappingChanged.connect(lambda target, source: changes.append((target, source)))
+            preview.load_theme(theme, preferred_size=16)
+            self.assertTrue(preview.default_btn.isEnabled())
+            preview.target_selector.setCurrentIndex(preview.target_selector.findData("default"))
+            preview.source_selector.setCurrentIndex(preview.source_selector.findData("pointer"))
+            self.assertEqual(preview._mappings, {"default": "pointer"})
+            self.assertEqual(changes, [("default", "pointer")])
+            preview_index = preview._tile_cursor_names.index("default")
+            self.assertIn("uses Pointer (pointer)", preview._tiles[preview_index][0].toolTip())
+            self.assertTrue(preview.default_btn.isEnabled())
+
+            preview.target_selector.setCurrentIndex(preview.target_selector.findData("pointer"))
+            preview.source_selector.setCurrentIndex(preview.source_selector.findData("default"))
+            self.assertEqual(
+                preview._mappings,
+                {"default": "pointer", "pointer": "default"},
+            )
+            preview.default_btn.click()
+            self.assertEqual(preview._mappings, {"default": "pointer"})
+            self.assertEqual(preview.source_selector.currentData(), "pointer")
+
+            preview.target_selector.setCurrentIndex(preview.target_selector.findData("default"))
+            preview.default_btn.click()
+            self.assertEqual(preview._mappings, {})
+            self.assertEqual(preview.source_selector.currentData(), "default")
+            self.assertTrue(preview.default_btn.isEnabled())
+            self.assertEqual(changes[-1], ("default", "default"))
+
+            preview.source_selector.setCurrentIndex(preview.source_selector.findData("pointer"))
+            preview.restore_original()
+            self.assertEqual(preview._mappings, {})
+            self.assertEqual(preview.source_selector.currentData(), "default")
+            preview.close()
+
+    def test_custom_cursor_theme_keeps_original_and_saves_default_backup(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            theme = root / "Demo"
+            cursors = theme / "cursors"
+            cursors.mkdir(parents=True)
+            (theme / "index.theme").write_text("[Icon Theme]\nName=Demo\n")
+            original_default = b"original default cursor"
+            replacement = b"replacement cursor"
+            (cursors / "default").write_bytes(original_default)
+            (cursors / "pointer").write_bytes(replacement)
+            os.symlink("default", cursors / "left_ptr")
+
+            custom_id, custom_path = generate_custom_cursor_theme(
+                theme,
+                {"default": "pointer", "left_ptr": "pointer"},
+                root / "icons",
+                root / "backups",
+            )
+
+            self.assertTrue(custom_id.startswith("CursorPackManager-"))
+            self.assertEqual((custom_path / "cursors" / "default").read_bytes(), replacement)
+            self.assertEqual((custom_path / "cursors" / "left_ptr").read_bytes(), replacement)
+            self.assertEqual((cursors / "default").read_bytes(), original_default)
+            backup = root / "backups" / hashlib.sha256(b"Demo").hexdigest()[:16] / "default"
+            self.assertEqual(backup.read_bytes(), original_default)
+            self.assertTrue(load_theme_info(custom_path)["customized"])
+
+            (cursors / "default").write_bytes(b"changed later")
+            regenerated_id, regenerated_path = generate_custom_cursor_theme(
+                theme,
+                {"default": "pointer"},
+                root / "icons",
+                root / "backups",
+            )
+            self.assertEqual(regenerated_id, custom_id)
+            self.assertEqual(regenerated_path, custom_path)
+            self.assertEqual(backup.read_bytes(), original_default)
+
+    def test_main_window_applies_custom_theme_and_restores_original(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            theme = root / "Demo"
+            cursors = theme / "cursors"
+            cursors.mkdir(parents=True)
+            (theme / "index.theme").write_text("[Icon Theme]\nName=Demo\n")
+            (cursors / "default").write_bytes(b"original")
+            (cursors / "pointer").write_bytes(b"replacement")
+            applied_ids: list[str] = []
+
+            def fake_apply_theme(theme_id: str, size: int) -> tuple[bool, list[str]]:
+                applied_ids.append(theme_id)
+                return True, []
+
+            with (
+                patch.object(ui_module, "CONFIG_DIR", root / "config"),
+                patch.object(ui_module, "LOCAL_SHARE_THEMES", root / "icons"),
+                patch.object(ui_module, "load_settings_file", return_value=default_settings()),
+                patch.object(ui_module, "session_display_info", return_value=("Test", "Headless")),
+                patch.object(ui_module, "detect_gnome_tray_support", return_value=(False, "No tray")),
+                patch.object(ui_module, "is_flatpak_override_supported", return_value=False),
+                patch.object(MainWindow, "setup_ipc_server"),
+                patch.object(MainWindow, "setup_tray"),
+                patch.object(MainWindow, "_sync_system_toggles"),
+                patch.object(MainWindow, "refresh"),
+                patch.object(MainWindow, "restore_schedule"),
+                patch.object(ui_module, "apply_theme", side_effect=fake_apply_theme),
+                patch.object(ui_module.QMessageBox, "information"),
+            ):
+                window = MainWindow()
+                window.tray = None
+                with patch.object(window, "save_settings"):
+                    window.themes = [
+                        {
+                            "id": "Demo",
+                            "name": "Demo",
+                            "path": str(theme),
+                            "user": True,
+                            "count": 2,
+                            "inherits": "",
+                        }
+                    ]
+                    item = QListWidgetItem("Demo")
+                    item.setData(Qt.ItemDataRole.UserRole, "Demo")
+                    item.setData(Qt.ItemDataRole.UserRole + 1, True)
+                    window.list.addItem(item)
+                    window.list.setCurrentItem(item)
+
+                    window.preview.target_selector.setCurrentIndex(
+                        window.preview.target_selector.findData("default")
+                    )
+                    window.preview.source_selector.setCurrentIndex(
+                        window.preview.source_selector.findData("pointer")
+                    )
+                    self.assertEqual(window._cursor_mappings_for("Demo"), {"default": "pointer"})
+                    window.apply_selected()
+
+                    custom_id = applied_ids[-1]
+                    self.assertTrue(custom_id.startswith("CursorPackManager-"))
+                    self.assertEqual(window.current_id, custom_id)
+                    self.assertEqual(
+                        (root / "icons" / custom_id / "cursors" / "default").read_bytes(),
+                        b"replacement",
+                    )
+                    self.assertEqual(window.settings["custom_cursor_base_id"], "Demo")
+                    window._apply_current_size_now()
+                    self.assertEqual(window.settings["custom_cursor_base_id"], "Demo")
+
+                    window.preview.restore_original()
+                    self.assertEqual(window.current_id, "Demo")
+                    self.assertEqual(window.settings["custom_cursor_base_id"], "")
+                    self.assertEqual(window._cursor_mappings_for("Demo"), {})
+                    self.assertEqual(applied_ids[-1], "Demo")
+                window.close()
 
     def test_scalable_cursor_compatibility_is_generated_without_touching_source(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
