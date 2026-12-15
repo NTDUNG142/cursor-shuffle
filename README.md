@@ -1,4 +1,4 @@
-# CursorPack Manager
+# Cursor Manager
 
 Manage, customize, and preview animated Xcursor themes optimized for **GNOME Linux** and **Flatpak**.
 
@@ -13,7 +13,7 @@ Manage, customize, and preview animated Xcursor themes optimized for **GNOME Lin
   - Grants or revokes `~/.icons` and GTK cursor config access for other Flatpak apps (`flatpak override --user`).
   - Applies cursor size changes live as soon as you release the slider.
 - **Flatpak & GNOME Shell Ready:**
-  - Automatically detects Flatpak sandboxes (`/.flatpak-info`), scans host themes via `/run/host/usr/share/icons`, updates settings through host `dconf`, and validates symlinks during archive extraction.
+  - Automatically detects Flatpak sandboxes (`/.flatpak-info`), scans available cursor theme directories, updates settings through host `dconf`, and validates symlinks during archive extraction.
   - Automatically generates scalable SVG/metadata in user data when applying classic Xcursor themes so GNOME Shell renders them properly without touching original files.
 
 ---
@@ -25,25 +25,25 @@ Manage, customize, and preview animated Xcursor themes optimized for **GNOME Lin
 Clone the repository and build/install the Flatpak package locally for your user:
 
 ```bash
-git clone [https://github.com/tx207/CursorPackManager.git](https://github.com/tx207/CursorPackManager.git)
-cd CursorPackManager
+git clone https://github.com/tx207/cursor-manager.git
+cd cursor-manager
 
-flatpak-builder --force-clean --user --install --repo=repo build-dir flatpak/io.github.tx207.CursorPackManager.yml
+flatpak-builder --force-clean --user --install --repo=repo build-dir flatpak/io.github.tx207.cursor-manager.yml
 ```
 
-Once installed, launch **CursorPack Manager** from your GNOME application grid or run:
+Once installed, launch **Cursor Manager** from your GNOME application grid or run:
 
 ```bash
-flatpak run io.github.tx207.CursorPackManager
+flatpak run io.github.tx207.cursor-manager
 ```
 
 ### Option 2: Run from Source
 
-Ensure Python 3 and GTK/PyGObject system dependencies are installed, then set up a virtual environment:
+Ensure Python 3 and pip are installed, then set up a virtual environment. The Python dependencies, including PySide6, are listed in `requirements.txt`:
 
 ```bash
-git clone [https://github.com/tx207/CursorPackManager.git](https://github.com/tx207/CursorPackManager.git)
-cd CursorPackManager
+git clone https://github.com/tx207/cursor-manager.git
+cd cursor-manager
 
 python3 -m venv .venv
 source .venv/bin/activate
@@ -56,14 +56,14 @@ python3 main.py
 ## Quick Start
 
 1. **Download or convert** a cursor theme (see sections below).
-2. **Extract the theme folder** into `~/.icons/` so its structure looks like:
+2. **Import the theme in the app**, or place it in `$XDG_DATA_HOME/icons/` (usually `~/.local/share/icons/`) so its structure looks like:
    ```text
-   ~/.icons/
+   $XDG_DATA_HOME/icons/
    └── Your-Cursor-Theme/
        ├── index.theme
        └── cursors/
    ```
-3. **Open CursorPack Manager** and click **Refresh** to load your new packs.
+3. **Open Cursor Manager** and click **Refresh** to load your new packs.
 4. **Select a pack** to preview or customize individual cursor roles, **tick the checkboxes** on the packs you want in your rotation pool, and click **Apply**.
 
 ---
@@ -75,7 +75,7 @@ python3 main.py
 - **Wuthering Waves** cursor pack
 - **Honkai: Star Rail** cursor pack
 
-You can find BLZ's collections on [VSThemes](https://www.vsthemes.org/) or [DeviantArt](https://www.deviantart.com/). Download an archive, extract it to `~/.icons/`, and select it inside CursorPack Manager.
+You can find BLZ's collections on [VSThemes](https://www.vsthemes.org/) or [DeviantArt](https://www.deviantart.com/). Download an archive and import it in Cursor Manager, or extract it to `$XDG_DATA_HOME/icons/` (usually `~/.local/share/icons/`).
 
 ### Free Cursor Pack Repositories
 - **[OpenCursor](https://opencursor.org/)** — Community-curated, ready-to-use Xcursor themes.
@@ -94,7 +94,7 @@ Many packs on DeviantArt or VSThemes ship as Windows cursor archives (`.ani` and
 pip install win2xcur
 ```
 
-> **Important:** `win2xcur` converts image data into Xcursor format, **but it does not rename files or create X11 symlinks**. If you copy its raw output directly into `~/.icons/`, almost every cursor role (resize handles, links, text selection, drag-and-drop) will be missing. Follow the 4 steps below to build a complete Linux cursor theme.
+> **Important:** `win2xcur` converts image data into Xcursor format, **but it does not rename files or create X11 symlinks**. If you copy its raw output directly into `$XDG_DATA_HOME/icons/`, almost every cursor role (resize handles, links, text selection, drag-and-drop) will be missing. Follow the 4 steps below to build a complete Linux cursor theme.
 
 ### 1. Extract and Convert
 
@@ -173,7 +173,7 @@ Inherits=Adwaita
 [Cursor]
 ```
 
-Verify that there are no broken symlinks or invalid files, then install to `~/.icons/`:
+Verify that there are no broken symlinks or invalid files, then install to the XDG user icon directory:
 
 ```bash
 cd My-Theme
@@ -182,7 +182,8 @@ for f in cursors/*; do
   file "$(readlink -f "$f")" | grep -q 'Xcursor data' || echo "INVALID: $f"
 done
 
-mkdir -p ~/.icons && cp -r ../My-Theme ~/.icons/
+icons_dir="${XDG_DATA_HOME:-$HOME/.local/share}/icons"
+mkdir -p "$icons_dir" && cp -r ../My-Theme "$icons_dir/"
 ```
 
 ---
@@ -192,7 +193,7 @@ mkdir -p ~/.icons && cp -r ../My-Theme ~/.icons/
 To validate the Flathub manifest and build repository:
 
 ```bash
-flatpak run --command=flatpak-builder-lint org.flatpak.Builder manifest flatpak/io.github.tx207.CursorPackManager.yml
+flatpak run --command=flatpak-builder-lint org.flatpak.Builder manifest flatpak/io.github.tx207.cursor-manager.yml
 flatpak run --command=flatpak-builder-lint org.flatpak.Builder repo repo
 ```
 

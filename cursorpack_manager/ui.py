@@ -1,4 +1,4 @@
-"""Minimalist Dark PySide6 GUI for CursorPack Manager."""
+"""Minimalist Dark PySide6 GUI for Cursor Manager."""
 from __future__ import annotations
 
 import shutil
@@ -84,6 +84,7 @@ from .xcursor import (
     USER_THEMES,
     get_cached_thumbnail,
     get_system_theme_dirs,
+    get_user_theme_dirs,
     parse_xcursor,
     resolve_theme_inheritance_chain,
     scan_themes,
@@ -1662,7 +1663,7 @@ class MainWindow(QMainWindow):
         df.addRow("Desktop / Session:", QLabel(f"{self.de_name} ({self.display_proto})"))
         df.addRow("Flatpak Sandbox:", QLabel("Active (/.flatpak-info)" if IS_FLATPAK else "Host / Native"))
         df.addRow("System Tray:", QLabel(self.tray_status_msg))
-        df.addRow("User Theme Dirs:", QLabel(f"{USER_THEMES}, {LOCAL_SHARE_THEMES}"))
+        df.addRow("User Theme Dirs:", QLabel(", ".join(str(path) for path in get_user_theme_dirs())))
         df.addRow("System Theme Dirs:", QLabel(", ".join(str(p) for p in get_system_theme_dirs())))
         df.addRow("Config File:", QLabel(str(CONFIG_FILE)))
         al.addWidget(diag_box)
@@ -1963,7 +1964,7 @@ class MainWindow(QMainWindow):
 
     def _build_tray_icon(self) -> QIcon:
         if self.current_id:
-            for root in (USER_THEMES, LOCAL_SHARE_THEMES, *get_system_theme_dirs()):
+            for root in (*get_user_theme_dirs(), *get_system_theme_dirs()):
                 cfile = root / self.current_id / "cursors" / "left_ptr"
                 if cfile.is_file():
                     frames = parse_xcursor(cfile, 32)
@@ -2216,7 +2217,7 @@ class MainWindow(QMainWindow):
         QMessageBox.information(
             self,
             self.tr_key("how_it_works_btn"),
-            "• Applies Xcursor themes natively via gsettings (org.gnome.desktop.interface) for GNOME Shell Wayland/X11, and synchronizes GTK 3/4, ~/.icons/default, and ~/.Xresources.\n\n"
+            "• Applies Xcursor themes natively via gsettings (org.gnome.desktop.interface) for GNOME Shell Wayland/X11, and synchronizes GTK 3/4, Xcursor defaults, and ~/.Xresources.\n\n"
             "• Non-repeating Shuffle Bag rotation cycles cleanly through every checked cursor pack before repeating.\n\n"
             "• Supports CLI flags --random, --apply <id>, --size <px>, --status, and --background with single-instance IPC.",
         )
@@ -2382,7 +2383,7 @@ class MainWindow(QMainWindow):
                 new_name, ok = QInputDialog.getText(
                     self,
                     "Duplicate theme folder",
-                    f"Theme '{dest_name}' already exists in ~/.icons.\nEnter a new folder name (or keep to overwrite):",
+                    f"Theme '{dest_name}' already exists in {USER_THEMES}.\nEnter a new folder name (or keep to overwrite):",
                     text=f"{dest_name}-imported",
                 )
                 if not ok:
@@ -2487,7 +2488,7 @@ class MainWindow(QMainWindow):
         answer = QMessageBox.question(
             self,
             self.tr_key("btn_delete"),
-            f"Delete '{t['name']}' ({t['id']}) from {USER_THEMES}?",
+            f"Delete '{t['name']}' ({t['id']}) from {Path(t['path']).parent}?",
         )
         if answer != QMessageBox.StandardButton.Yes:
             return

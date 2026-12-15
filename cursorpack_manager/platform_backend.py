@@ -15,7 +15,7 @@ from PySide6.QtWidgets import QSystemTrayIcon
 
 from . import APP_ID, APP_NAME
 from .gnome_cursor_theme import ensure_scalable_cursor_theme
-from .xcursor import IS_FLATPAK, LOCAL_SHARE_THEMES, USER_THEMES, scan_themes
+from .xcursor import IS_FLATPAK, LOCAL_SHARE_THEMES, get_user_theme_dirs, scan_themes
 
 IPC_SERVER_NAME = f"cursorpack-manager-{getpass.getuser()}"
 HOME = Path.home()
@@ -146,12 +146,11 @@ def apply_theme(theme_id: str, size: int) -> tuple[bool, list[str]]:
                 None,
             )
             if theme:
-                data_home = HOME / ".local" / "share" if IS_FLATPAK else XDG_DATA_HOME
                 compatible, message = ensure_scalable_cursor_theme(
                     Path(theme["path"]),
                     theme_id,
                     int(size),
-                    data_home,
+                    LOCAL_SHARE_THEMES.parent,
                 )
                 if not compatible:
                     errors.append(message)
@@ -229,8 +228,8 @@ def apply_theme(theme_id: str, size: int) -> tuple[bool, list[str]]:
         elif msg:
             errors.append(f"hyprctl: {msg}")
 
-    # 6. Standard Xcursor default fallbacks (~/.icons/default & ~/.local/share/icons/default)
-    for base_dir in (USER_THEMES, LOCAL_SHARE_THEMES):
+    # 6. Standard Xcursor default fallbacks in the user icon directories
+    for base_dir in get_user_theme_dirs():
         try:
             update_ini_section(base_dir / "default" / "index.theme", "[Icon Theme]", {"Inherits": theme_id})
             ok_any = True
@@ -304,7 +303,7 @@ def register_gnome_custom_shortcut(
     cmd = build_cli_command("--random", entry_script=entry_script)
 
     for key, val in (
-        ("name", "CursorPack Manager: Đổi con trỏ ngẫu nhiên"),
+        ("name", "Cursor Manager: Đổi con trỏ ngẫu nhiên"),
         ("command", cmd),
         ("binding", accel),
     ):
@@ -362,7 +361,7 @@ def set_autostart_enabled(enabled: bool, entry_script: Path | None = None) -> tu
                 "--method",
                 "org.freedesktop.portal.Background.RequestBackground",
                 "",
-                f"{{'reason': <'Rotate Xcursor themes in background'>, 'autostart': <{autostart_val}>, 'commandline': <['cursorpack-manager', '--background']>}}",
+                f"{{'reason': <'Rotate Xcursor themes in background'>, 'autostart': <{autostart_val}>, 'commandline': <['cursor-manager', '--background']>}}",
             ],
             timeout=5.0,
         )

@@ -1,4 +1,4 @@
-"""Headless unit tests for CursorPack Manager."""
+"""Headless unit tests for Cursor Manager."""
 from __future__ import annotations
 
 import io
@@ -46,9 +46,11 @@ from cursorpack_manager.ui import (
 )
 from cursorpack_manager.xcursor import (
     get_system_theme_dirs,
+    get_user_theme_dirs,
     load_theme_info,
     parse_xcursor,
     resolve_theme_inheritance_chain,
+    scan_themes,
 )
 
 
@@ -271,6 +273,14 @@ class TestCursorPackManager(unittest.TestCase):
                 window = MainWindow()
                 window.tray = None
                 with patch.object(window, "save_settings"):
+                    imported_theme = root / "Imported"
+                    (imported_theme / "cursors").mkdir(parents=True)
+                    (imported_theme / "index.theme").write_text("[Icon Theme]\nName=Imported\n")
+                    icons_dir = root / "xdg-data" / "icons"
+                    with patch.object(ui_module, "USER_THEMES", icons_dir):
+                        self.assertEqual(window._install_theme_dirs([imported_theme]), ["Imported"])
+                    self.assertTrue((icons_dir / "Imported" / "index.theme").is_file())
+
                     window.themes = [
                         {
                             "id": "Demo",
@@ -400,8 +410,10 @@ class TestCursorPackManager(unittest.TestCase):
                 patch("cursorpack_manager.platform_backend.HOME", root),
                 patch("cursorpack_manager.platform_backend.XDG_CONFIG_HOME", config_home),
                 patch("cursorpack_manager.platform_backend.XDG_DATA_HOME", data_home),
-                patch("cursorpack_manager.platform_backend.USER_THEMES", themes_dir),
                 patch("cursorpack_manager.platform_backend.LOCAL_SHARE_THEMES", data_home / "icons"),
+                patch("cursorpack_manager.xcursor.IS_FLATPAK", True),
+                patch("cursorpack_manager.xcursor.USER_THEMES", data_home / "icons"),
+                patch("cursorpack_manager.xcursor.LOCAL_SHARE_THEMES", data_home / "icons"),
                 patch("cursorpack_manager.platform_backend.shutil.which", return_value=None),
                 patch("cursorpack_manager.platform_backend.run", side_effect=fake_run),
             ):
@@ -513,6 +525,25 @@ class TestCursorPackManager(unittest.TestCase):
                 get_system_theme_dirs(),
                 (Path("/run/host/usr/share/icons"), Path("/run/host/usr/local/share/icons")),
             )
+
+    def test_flatpak_user_themes_use_shared_xdg_icons_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            icons_dir = Path(tmp) / "share" / "icons"
+            theme = icons_dir / "Demo"
+            (theme / "cursors").mkdir(parents=True)
+            (theme / "index.theme").write_text("[Icon Theme]\nName=Demo\n")
+            with (
+                patch("cursorpack_manager.xcursor.IS_FLATPAK", True),
+                patch("cursorpack_manager.xcursor.USER_THEMES", icons_dir),
+                patch("cursorpack_manager.xcursor.LOCAL_SHARE_THEMES", icons_dir),
+                patch("cursorpack_manager.xcursor.LEGACY_USER_THEMES", Path(tmp) / ".icons"),
+                patch("cursorpack_manager.xcursor.get_system_theme_dirs", return_value=()),
+            ):
+                self.assertEqual(get_user_theme_dirs(), (icons_dir,))
+                themes = scan_themes()
+
+            self.assertEqual([theme["id"] for theme in themes], ["Demo"])
+            self.assertEqual(Path(themes[0]["path"]), theme)
 
     def test_flatpak_gsettings_uses_host_dconf_config(self) -> None:
         with (

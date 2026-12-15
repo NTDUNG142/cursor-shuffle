@@ -1,4 +1,4 @@
-"""CLI & Single-Instance GUI bootstrap for CursorPack Manager."""
+"""CLI & Single-Instance GUI bootstrap for Cursor Manager."""
 from __future__ import annotations
 
 import json

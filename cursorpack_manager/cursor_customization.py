@@ -127,7 +127,7 @@ def generate_custom_cursor_theme(
 
         (staging / "index.theme").write_text(
             "[Icon Theme]\n"
-            f"Name=CursorPack Manager - {theme_id}\n"
+            f"Name=Cursor Manager - {theme_id}\n"
             f"Inherits={theme_id}\n",
             encoding="utf-8",
         )

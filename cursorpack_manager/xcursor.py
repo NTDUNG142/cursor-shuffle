@@ -9,8 +9,20 @@ from PySide6.QtGui import QIcon, QImage, QPixmap
 
 IS_FLATPAK = Path("/.flatpak-info").exists()
 HOME = Path.home()
-USER_THEMES = HOME / ".icons"
-LOCAL_SHARE_THEMES = HOME / ".local" / "share" / "icons"
+LEGACY_USER_THEMES = HOME / ".icons"
+if IS_FLATPAK:
+    LOCAL_SHARE_THEMES = HOME / ".local" / "share" / "icons"
+else:
+    XDG_DATA_HOME = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local" / "share")
+    LOCAL_SHARE_THEMES = XDG_DATA_HOME / "icons"
+USER_THEMES = LOCAL_SHARE_THEMES
+
+
+def get_user_theme_dirs() -> tuple[Path, ...]:
+    roots = [USER_THEMES]
+    if not IS_FLATPAK and LEGACY_USER_THEMES not in roots:
+        roots.append(LEGACY_USER_THEMES)
+    return tuple(roots)
 
 
 def get_system_theme_dirs() -> tuple[Path, ...]:
@@ -155,7 +167,7 @@ def load_theme_info(path: Path) -> dict | None:
     except OSError:
         count = 0
 
-    is_user = str(path).startswith(str(USER_THEMES)) or str(path).startswith(str(LOCAL_SHARE_THEMES))
+    is_user = any(path == root or root in path.parents for root in get_user_theme_dirs())
     return {
         "id": path.name,
         "name": name or path.name,
@@ -170,7 +182,7 @@ def load_theme_info(path: Path) -> dict | None:
 
 def scan_themes(include_custom: bool = False) -> list[dict]:
     found: dict[str, dict] = {}
-    for root in [*get_system_theme_dirs(), LOCAL_SHARE_THEMES, USER_THEMES]:
+    for root in [*get_system_theme_dirs(), *get_user_theme_dirs()]:
         if not root.is_dir():
             continue
         try:
@@ -191,7 +203,7 @@ def scan_themes(include_custom: bool = False) -> list[dict]:
 
 def resolve_theme_inheritance_chain(theme_path: Path, max_depth: int = 5) -> list[Path]:
     """Resolve theme directory followed by parent theme directories from Inherits=."""
-    search_roots = [USER_THEMES, LOCAL_SHARE_THEMES, *get_system_theme_dirs()]
+    search_roots = [*get_user_theme_dirs(), *get_system_theme_dirs()]
     chain: list[Path] = []
     visited: set[str] = set()
     queue: list[Path] = [theme_path]

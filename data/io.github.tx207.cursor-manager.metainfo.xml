@@ -1,25 +1,35 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>io.github.tx207.CursorPackManager</id>
+  <id>io.github.tx207.cursor-manager</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-only</project_license>
-  <name>CursorPack Manager</name>
+  <name>Cursor Manager</name>
   <summary>Manage, preview, and rotate Xcursor themes on GNOME</summary>
   <developer id="io.github.tx207">
     <name>tx207</name>
   </developer>
   <description>
-    <p>CursorPack Manager helps you install, preview, and switch Xcursor themes on Linux desktops with first-class GNOME and Flatpak integration.</p>
+    <p>Cursor Manager helps you install, preview, and switch Xcursor themes on Linux desktops with first-class GNOME and Flatpak integration.</p>
     <ul>
       <li>Live animated Xcursor preview with parent theme inheritance and light/dark backdrop toggle</li>
       <li>Anti-repeat Shuffle Bag theme rotation with GNOME global shortcut integration</li>
       <li>Safe archive extraction with symlink and path traversal validation</li>
     </ul>
   </description>
-  <launchable type="desktop-id">io.github.tx207.CursorPackManager.desktop</launchable>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Browse, preview, and apply Xcursor themes</caption>
+      <image>https://raw.githubusercontent.com/tx207/cursor-manager/v1.0.0/data/screenshots/main.jpeg</image>
+    </screenshot>
+    <screenshot>
+      <caption>Configure automatic cursor rotation and GNOME integration</caption>
+      <image>https://raw.githubusercontent.com/tx207/cursor-manager/v1.0.0/data/screenshots/automation.jpeg</image>
+    </screenshot>
+  </screenshots>
+  <launchable type="desktop-id">io.github.tx207.cursor-manager.desktop</launchable>
   <url type="homepage">https://github.com/tx207/cursor-manager</url>
   <provides>
-    <binary>cursorpack-manager</binary>
+    <binary>cursor-manager</binary>
   </provides>
   <content_rating type="oars-1.1" />
   <releases>
