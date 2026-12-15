@@ -22,7 +22,14 @@ Manage, customize, and preview animated Xcursor themes optimized for **GNOME Lin
 
 ### Option 1: Install via Flatpak (Recommended)
 
-Clone the repository and build/install the Flatpak package locally for your user:
+Install `flatpak` and `flatpak-builder`, then add KDE and Flathub repositories if they are not already configured:
+
+```bash
+flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+sudo apt install flatpak flatpak-builder
+```
+
+Build and install the application for the current user:
 
 ```bash
 git clone https://github.com/tx207/cursor-manager.git
@@ -30,6 +37,8 @@ cd cursor-manager
 
 flatpak-builder --force-clean --user --install --repo=repo build-dir flatpak/io.github.tx207.cursor-manager.yml
 ```
+
+The Flatpak manifest builds from the pinned GitHub commit declared in `flatpak/io.github.tx207.cursor-manager.yml`. A local uncommitted change is therefore not included in the Flatpak build until it is committed and pushed, and the manifest's `commit` value is updated.
 
 Once installed, launch **Cursor Manager** from your GNOME application grid or run:
 
@@ -39,12 +48,17 @@ flatpak run io.github.tx207.cursor-manager
 
 ### Option 2: Run from Source
 
-Ensure Python 3 and pip are installed, then set up a virtual environment. The Python dependencies, including PySide6, are listed in `requirements.txt`:
+Use Python 3.10 or newer. The launcher can create a virtual environment and install dependencies from `requirements.txt` automatically:
 
 ```bash
 git clone https://github.com/tx207/cursor-manager.git
 cd cursor-manager
+./run.sh
+```
 
+To manage the environment manually:
+
+```bash
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
