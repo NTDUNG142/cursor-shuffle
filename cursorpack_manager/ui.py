@@ -499,13 +499,42 @@ class ThemeItemDelegate(QStyledItemDelegate):
     """Minimalist 2-line theme list item renderer with checkbox, icon, and status badge."""
 
     ROW_HEIGHT = 54
+    CHECKBOX_SIZE = 16
+    CHECKBOX_LEFT = 10
 
     def sizeHint(self, option: QStyleOptionViewItem, index) -> QSize:
         base = super().sizeHint(option, index)
         return QSize(base.width(), self.ROW_HEIGHT)
 
     def _checkbox_rect(self, row_rect: QRect) -> QRect:
-        return QRect(row_rect.left() + 10, row_rect.center().y() - 8, 16, 16)
+        return QRect(
+            row_rect.left() + self.CHECKBOX_LEFT,
+            row_rect.center().y() - (self.CHECKBOX_SIZE // 2),
+            self.CHECKBOX_SIZE,
+            self.CHECKBOX_SIZE,
+        )
+
+    def editorEvent(self, event, model, option: QStyleOptionViewItem, index) -> bool:
+        if event.type() not in (
+            QEvent.Type.MouseButtonPress,
+            QEvent.Type.MouseButtonRelease,
+        ):
+            return super().editorEvent(event, model, option, index)
+
+        if event.button() != Qt.MouseButton.LeftButton:
+            return super().editorEvent(event, model, option, index)
+
+        row_rect = option.rect.adjusted(2, 2, -2, -2)
+        cb_rect = self._checkbox_rect(row_rect).adjusted(-4, -4, 4, 4)
+        pos = event.position().toPoint()
+        if not cb_rect.contains(pos):
+            return super().editorEvent(event, model, option, index)
+
+        if event.type() == QEvent.Type.MouseButtonRelease:
+            current = index.data(Qt.ItemDataRole.CheckStateRole)
+            checked = Qt.CheckState.Checked if current != Qt.CheckState.Checked else Qt.CheckState.Unchecked
+            model.setData(index, checked, Qt.ItemDataRole.CheckStateRole)
+        return True
 
     def paint(self, painter: QPainter, option: QStyleOptionViewItem, index) -> None:
         painter.save()
@@ -529,12 +558,13 @@ class ThemeItemDelegate(QStyledItemDelegate):
         cb_rect = self._checkbox_rect(rect)
         check_state = index.data(Qt.ItemDataRole.CheckStateRole)
         is_checked = check_state == Qt.CheckState.Checked
-        cb_opt = QStyleOptionButton()
-        cb_opt.rect = cb_rect
-        cb_opt.state = QStyle.StateFlag.State_Enabled | (
-            QStyle.StateFlag.State_On if is_checked else QStyle.StateFlag.State_Off
-        )
-        QApplication.style().drawPrimitive(QStyle.PrimitiveElement.PE_IndicatorCheckBox, cb_opt, painter)
+        painter.setBrush(QColor("#3584e4") if is_checked else QColor("#16181d"))
+        painter.setPen(QPen(QColor("#4c8ed9") if is_checked else QColor("#525b6c"), 1))
+        painter.drawRoundedRect(cb_rect, 4, 4)
+        if is_checked:
+            painter.setPen(QPen(QColor("#ffffff"), 2))
+            painter.drawLine(cb_rect.left() + 4, cb_rect.center().y(), cb_rect.left() + 7, cb_rect.bottom() - 4)
+            painter.drawLine(cb_rect.left() + 7, cb_rect.bottom() - 4, cb_rect.right() - 3, cb_rect.top() + 4)
 
         # Cursor thumbnail icon
         icon: QIcon | None = index.data(Qt.ItemDataRole.DecorationRole)

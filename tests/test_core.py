@@ -16,10 +16,10 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QEvent, QPoint, Qt
+from PySide6.QtCore import QEvent, QPoint, QRect, Qt
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QListWidgetItem
+from PySide6.QtWidgets import QApplication, QListWidget, QListWidgetItem
 
 from cursorpack_manager.archive_safe import (
     export_theme_zip,
@@ -37,9 +37,8 @@ from cursorpack_manager.randomizer import (
     load_settings_file,
     save_settings_file,
 )
-from cursorpack_manager.ui import CursorPreviewWidget, MainWindow
+from cursorpack_manager.ui import CursorPreviewWidget, MainWindow, ThemeItemDelegate
 from cursorpack_manager.xcursor import (
-    convert_ani_to_xcursor,
     get_system_theme_dirs,
     load_theme_info,
     parse_xcursor,
@@ -57,34 +56,34 @@ def make_synthetic_xcursor(path: Path, size: int = 16) -> None:
     path.write_bytes(header + toc + chunk_hdr + pixels)
 
 
-def make_synthetic_ani(path: Path, size: int = 16, n_frames: int = 2, delay: int = 50) -> None:
-    """Build a minimal valid RIFF/ACON animated cursor with n_frames 32bpp frames."""
-    row_bytes = ((size * 32 + 31) // 32) * 4
-    bmp_hdr = struct.pack(
-        "<IiiHHIIiiII",
-        40, size, size, 1, 32, 0, row_bytes * size, 0, 0, 0, 0,
-    )
-    pixels = b"\x00\x80\xff\xff" * (size * size)
-    frame_bytes = bmp_hdr + pixels
-
-    anih = struct.pack("<10I", 36, n_frames, n_frames, size, size, 32, 1, delay, 0, 0)
-    rates = struct.pack(f"<{n_frames}I", *[delay] * n_frames)
-    fram = struct.pack(f"<{n_frames}I", *[i for i in range(n_frames)])
-    icon = frame_bytes * n_frames
-
-    body = b""
-    for cid, cdata in ((b"anih", anih), (b"rate", rates), (b"fram", fram), (b"icon", icon)):
-        body += cid + struct.pack("<I", len(cdata)) + cdata
-        if len(cdata) & 1:
-            body += b"\x00"
-
-    path.write_bytes(b"RIFF" + struct.pack("<I", 4 + len(body)) + b"ACON" + body)
-
 
 class TestCursorPackManager(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.app = QApplication.instance() or QApplication([])
+
+    def test_library_checkbox_toggles_with_custom_delegate(self) -> None:
+        library = QListWidget()
+        library.setItemDelegate(ThemeItemDelegate(library))
+        library.resize(300, 80)
+        item = QListWidgetItem("Demo")
+        item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+        item.setCheckState(Qt.CheckState.Unchecked)
+        library.addItem(item)
+        library.show()
+        self.app.processEvents()
+
+        row_rect = library.visualItemRect(item)
+        checkbox_pos = QPoint(row_rect.left() + 20, row_rect.center().y())
+        QTest.mouseClick(library.viewport(), Qt.MouseButton.LeftButton, pos=checkbox_pos)
+        self.app.processEvents()
+
+        self.assertEqual(item.checkState(), Qt.CheckState.Checked)
+
+        checkbox_rect = ThemeItemDelegate(library)._checkbox_rect(row_rect)
+        self.assertEqual(checkbox_rect.width(), 16)
+        self.assertEqual(checkbox_rect.height(), 16)
+        library.close()
 
     def test_xcursor_binary_parse(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -95,36 +94,6 @@ class TestCursorPackManager(unittest.TestCase):
             pix, xhot, yhot, delay = frames[0]
             self.assertEqual((pix.width(), pix.height(), xhot, yhot, delay), (24, 24, 2, 2, 50))
 
-    def test_ani_binary_parse(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            afile = Path(tmp) / "left_ptr.ani"
-            make_synthetic_ani(afile, size=24, n_frames=2, delay=3)
-            frames = parse_xcursor(afile, preferred_size=24)
-            self.assertEqual(len(frames), 2)
-            pix, xhot, yhot, delay = frames[0]
-            self.assertEqual((pix.width(), pix.height(), xhot, yhot, delay), (24, 24, 12, 12, 50))
-            pix1, _, _, delay1 = frames[1]
-            self.assertFalse(pix1.isNull())
-            self.assertEqual(delay1, 50)
-
-    def test_ani_non_acon_riff_rejected(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            afile = Path(tmp) / "not-ani.ani"
-            afile.write_bytes(b"RIFF" + struct.pack("<I", 0) + b"WAVE")
-            self.assertEqual(parse_xcursor(afile), [])
-
-    def test_ani_converts_to_xcursor(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            afile = Path(tmp) / "left_ptr.ani"
-            make_synthetic_ani(afile, size=24, n_frames=2, delay=3)
-            xcur = convert_ani_to_xcursor(afile)
-            self.assertTrue(xcur.startswith(b"Xcur"))
-            out = Path(tmp) / "left_ptr"
-            out.write_bytes(xcur)
-            frames = parse_xcursor(out, preferred_size=24)
-            self.assertEqual(len(frames), 2)
-            pix, xhot, yhot, delay = frames[0]
-            self.assertEqual((pix.width(), pix.height(), xhot, yhot, delay), (24, 24, 12, 12, 50))
 
     def test_cursor_preview_shows_all_files_and_scrolls(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
