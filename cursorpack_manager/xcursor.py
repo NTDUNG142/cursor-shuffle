@@ -14,10 +14,9 @@ LOCAL_SHARE_THEMES = HOME / ".local" / "share" / "icons"
 
 
 def get_system_theme_dirs() -> tuple[Path, ...]:
-    dirs = [Path("/usr/share/icons"), Path("/usr/local/share/icons")]
     if IS_FLATPAK:
-        dirs.extend([Path("/run/host/usr/share/icons"), Path("/run/host/usr/local/share/icons")])
-    return tuple(dirs)
+        return (Path("/run/host/usr/share/icons"), Path("/run/host/usr/local/share/icons"))
+    return (Path("/usr/share/icons"), Path("/usr/local/share/icons"))
 
 
 _THUMBNAIL_CACHE: dict[tuple[str, int, int], QIcon] = {}

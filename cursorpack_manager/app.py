@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QApplication
 from . import APP_ID, APP_NAME, APP_VERSION
 from .platform_backend import apply_theme, send_ipc_command
 from .randomizer import compute_next_random, load_settings_file, save_settings_file
-from .ui import OBSIDIAN_STYLESHEET, MainWindow
+from .ui import ADWAITA_STYLESHEET, MainWindow
 from .xcursor import scan_themes
 
 
@@ -114,10 +114,11 @@ def main() -> None:
             sys.exit(0)
 
     app = QApplication(sys.argv)
+    app.setStyle("Fusion")
     app.setApplicationName(APP_NAME)
     app.setApplicationVersion(APP_VERSION)
     app.setDesktopFileName(APP_ID)
-    app.setStyleSheet(OBSIDIAN_STYLESHEET)
+    app.setStyleSheet(ADWAITA_STYLESHEET)
 
     w = MainWindow(start_hidden=background_mode)
     if background_mode:

@@ -14,7 +14,8 @@ from PySide6.QtNetwork import QLocalSocket
 from PySide6.QtWidgets import QSystemTrayIcon
 
 from . import APP_ID, APP_NAME
-from .xcursor import IS_FLATPAK, LOCAL_SHARE_THEMES, USER_THEMES
+from .gnome_cursor_theme import ensure_scalable_cursor_theme
+from .xcursor import IS_FLATPAK, LOCAL_SHARE_THEMES, USER_THEMES, scan_themes
 
 IPC_SERVER_NAME = f"cursorpack-manager-{getpass.getuser()}"
 HOME = Path.home()
@@ -30,8 +31,11 @@ GNOME_CUSTOM_SLOT = f"{GNOME_CUSTOM_BASE}/cursorpack-random/"
 
 def run(args: list[str], timeout: float = 5.0) -> tuple[bool, str]:
     env = os.environ.copy()
-    if IS_FLATPAK:
-        env.setdefault("GSETTINGS_BACKEND", "dconf")
+    if IS_FLATPAK and args and Path(args[0]).name == "gsettings":
+        if not Path("/app/lib/gio/modules/libdconfsettings.so").is_file():
+            return False, "Thiếu GSettings dconf backend trong Flatpak."
+        env["GSETTINGS_BACKEND"] = "dconf"
+        env["XDG_CONFIG_HOME"] = str(HOME / ".config")
     try:
         p = subprocess.run(args, text=True, capture_output=True, timeout=timeout, env=env)
         return p.returncode == 0, (p.stdout + p.stderr).strip()
@@ -136,6 +140,19 @@ def apply_theme(theme_id: str, size: int) -> tuple[bool, list[str]]:
 
     # 1. GNOME / Cinnamon / MATE via gsettings (works inside Flatpak with ca.desrt.dconf permission)
     if any(de in env for de in ("gnome", "cinnamon", "mate")) or shutil.which("gsettings"):
+        if "gnome" in env:
+            theme = next((item for item in scan_themes() if item["id"] == theme_id), None)
+            if theme:
+                data_home = HOME / ".local" / "share" if IS_FLATPAK else XDG_DATA_HOME
+                compatible, message = ensure_scalable_cursor_theme(
+                    Path(theme["path"]),
+                    theme_id,
+                    int(size),
+                    data_home,
+                )
+                if not compatible:
+                    errors.append(message)
+
         ok1, msg1 = run(["gsettings", "set", "org.gnome.desktop.interface", "cursor-theme", theme_id])
         ok2, msg2 = run(["gsettings", "set", "org.gnome.desktop.interface", "cursor-size", str(int(size))])
         if ok1 or ok2:

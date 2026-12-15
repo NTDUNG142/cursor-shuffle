@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import struct
 import tarfile
@@ -9,10 +10,14 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtCore import QEvent, QPoint, Qt
+from PySide6.QtSvg import QSvgRenderer
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from cursorpack_manager.archive_safe import (
@@ -21,9 +26,15 @@ from cursorpack_manager.archive_safe import (
     validate_internal_symlinks,
 )
 from cursorpack_manager.i18n import Translator
+from cursorpack_manager.gnome_cursor_theme import ensure_scalable_cursor_theme
+from cursorpack_manager.platform_backend import apply_theme, run as run_platform_command
 from cursorpack_manager.randomizer import compute_next_random, load_settings_file, save_settings_file
 from cursorpack_manager.ui import CursorPreviewWidget
-from cursorpack_manager.xcursor import parse_xcursor, resolve_theme_inheritance_chain
+from cursorpack_manager.xcursor import (
+    get_system_theme_dirs,
+    parse_xcursor,
+    resolve_theme_inheritance_chain,
+)
 
 
 def make_synthetic_xcursor(path: Path, size: int = 16) -> None:
@@ -74,6 +85,133 @@ class TestCursorPackManager(unittest.TestCase):
             self.assertGreater(preview._preview_scroll.verticalScrollBar().maximum(), 0)
             preview.close()
 
+    def test_scalable_cursor_compatibility_is_generated_without_touching_source(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            theme = root / "Demo"
+            cursors = theme / "cursors"
+            cursors.mkdir(parents=True)
+            (theme / "index.theme").write_text("[Icon Theme]\nName=Demo\n")
+            source = cursors / "default"
+            make_synthetic_xcursor(source, size=16)
+            os.symlink("default", cursors / "left_ptr")
+            original_bytes = source.read_bytes()
+
+            ok, message = ensure_scalable_cursor_theme(theme, "Demo", 16, root / "data")
+
+            self.assertTrue(ok, message)
+            generated = root / "data" / "icons" / "Demo" / "cursors_scalable"
+            default_metadata = json.loads((generated / "default" / "metadata.json").read_text())
+            left_ptr_metadata = json.loads((generated / "left_ptr" / "metadata.json").read_text())
+            self.assertEqual(len(default_metadata), 1)
+            self.assertEqual(default_metadata[0]["nominal_size"], 16)
+            self.assertEqual(default_metadata[0]["hotspot_x"], 2)
+            self.assertEqual(default_metadata[0]["delay"], 50)
+            self.assertEqual(left_ptr_metadata, default_metadata)
+            svg_path = generated / "default" / default_metadata[0]["filename"]
+            self.assertTrue(svg_path.is_file())
+            self.assertTrue(QSvgRenderer(str(svg_path)).isValid())
+            self.assertEqual(source.read_bytes(), original_bytes)
+
+            marker = (generated / ".cursorpack-manager-generated.json").read_text()
+            cached_ok, cached_message = ensure_scalable_cursor_theme(theme, "Demo", 16, root / "data")
+            self.assertTrue(cached_ok, cached_message)
+            self.assertEqual((generated / ".cursorpack-manager-generated.json").read_text(), marker)
+
+    def test_scalable_cursor_compatibility_preserves_existing_theme_assets(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            theme = root / "Demo"
+            cursor_dir = theme / "cursors"
+            cursor_dir.mkdir(parents=True)
+            (theme / "index.theme").write_text("[Icon Theme]\nName=Demo\n")
+            make_synthetic_xcursor(cursor_dir / "default", size=16)
+            scalable = theme / "cursors_scalable" / "default"
+            scalable.mkdir(parents=True)
+            metadata = scalable / "metadata.json"
+            metadata.write_text("custom assets")
+
+            ok, message = ensure_scalable_cursor_theme(theme, "Demo", 16, root / "data")
+
+            self.assertTrue(ok, message)
+            self.assertEqual(metadata.read_text(), "custom assets")
+            self.assertFalse((root / "data" / "icons" / "Demo" / "cursors_scalable").exists())
+
+    def test_gnome_apply_generates_compatibility_before_setting_theme(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            themes_dir = root / ".icons"
+            theme = themes_dir / "Demo"
+            cursors = theme / "cursors"
+            cursors.mkdir(parents=True)
+            (theme / "index.theme").write_text("[Icon Theme]\nName=Demo\n")
+            make_synthetic_xcursor(cursors / "default", size=16)
+            data_home = root / ".local" / "share"
+            config_home = root / ".config"
+
+            def fake_run(args: list[str], timeout: float = 5.0) -> tuple[bool, str]:
+                if args[:4] == ["gsettings", "set", "org.gnome.desktop.interface", "cursor-theme"]:
+                    metadata = (
+                        data_home
+                        / "icons"
+                        / "Demo"
+                        / "cursors_scalable"
+                        / "default"
+                        / "metadata.json"
+                    )
+                    self.assertTrue(metadata.is_file())
+                return True, ""
+
+            with (
+                patch("cursorpack_manager.platform_backend.desktop_environment", return_value="gnome"),
+                patch(
+                    "cursorpack_manager.platform_backend.scan_themes",
+                    return_value=[{"id": "Demo", "path": str(theme)}],
+                ),
+                patch("cursorpack_manager.platform_backend.HOME", root),
+                patch("cursorpack_manager.platform_backend.XDG_CONFIG_HOME", config_home),
+                patch("cursorpack_manager.platform_backend.XDG_DATA_HOME", data_home),
+                patch("cursorpack_manager.platform_backend.USER_THEMES", themes_dir),
+                patch("cursorpack_manager.platform_backend.LOCAL_SHARE_THEMES", data_home / "icons"),
+                patch("cursorpack_manager.platform_backend.shutil.which", return_value=None),
+                patch("cursorpack_manager.platform_backend.run", side_effect=fake_run),
+            ):
+                ok, errors = apply_theme("Demo", 16)
+
+            self.assertTrue(ok)
+            self.assertEqual(errors, [])
+
+    def test_preview_cursor_is_only_installed_while_hovering(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            theme = Path(tmp) / "Demo"
+            cursors = theme / "cursors"
+            cursors.mkdir(parents=True)
+            (theme / "index.theme").write_text("[Icon Theme]\nName=Demo\n")
+            make_synthetic_xcursor(cursors / "left_ptr", size=16)
+
+            preview = CursorPreviewWidget(Translator("en"), inherit_enabled=False)
+            preview.resize(500, 400)
+            preview.load_theme(theme, preferred_size=16)
+            preview.show()
+            self.app.processEvents()
+
+            canvas = preview._tiles[0][0]
+            self.assertFalse(canvas.testAttribute(Qt.WidgetAttribute.WA_SetCursor))
+            canvas.set_cursor_frame(canvas._pixmap, 2, 2)
+            self.assertFalse(canvas.testAttribute(Qt.WidgetAttribute.WA_SetCursor))
+
+            QTest.mouseMove(canvas, QPoint(20, 20))
+            self.app.processEvents()
+            self.assertTrue(canvas.testAttribute(Qt.WidgetAttribute.WA_SetCursor))
+            self.assertFalse(canvas.cursor().pixmap().isNull())
+            self.assertEqual(canvas.cursor().hotSpot(), QPoint(2, 2))
+
+            self.app.sendEvent(canvas, QEvent(QEvent.Type.Leave))
+            self.assertFalse(canvas.testAttribute(Qt.WidgetAttribute.WA_SetCursor))
+            canvas.set_cursor_frame(canvas._pixmap, 2, 2)
+            self.assertFalse(canvas.testAttribute(Qt.WidgetAttribute.WA_SetCursor))
+            preview.close()
+
     def test_shuffle_bag_non_repeating(self) -> None:
         themes = [{"id": f"t{i}", "user": True} for i in range(4)]
         settings = {
@@ -118,6 +256,28 @@ class TestCursorPackManager(unittest.TestCase):
 
             with self.assertRaises(ValueError):
                 validate_internal_symlinks(theme_link)
+
+    def test_flatpak_theme_dirs_only_include_host_icons(self) -> None:
+        with patch("cursorpack_manager.xcursor.IS_FLATPAK", True):
+            self.assertEqual(
+                get_system_theme_dirs(),
+                (Path("/run/host/usr/share/icons"), Path("/run/host/usr/local/share/icons")),
+            )
+
+    def test_flatpak_gsettings_uses_host_dconf_config(self) -> None:
+        with (
+            patch("cursorpack_manager.platform_backend.IS_FLATPAK", True),
+            patch("cursorpack_manager.platform_backend.Path.is_file", return_value=True),
+            patch("cursorpack_manager.platform_backend.subprocess.run") as subprocess_run,
+        ):
+            subprocess_run.return_value = SimpleNamespace(returncode=0, stdout="", stderr="")
+            self.assertEqual(
+                run_platform_command(["gsettings", "get", "org.gnome.desktop.interface", "cursor-theme"]),
+                (True, ""),
+            )
+            env = subprocess_run.call_args.kwargs["env"]
+            self.assertEqual(env["XDG_CONFIG_HOME"], str(Path.home() / ".config"))
+            self.assertEqual(env["GSETTINGS_BACKEND"], "dconf")
 
     def test_archive_extraction_valid(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

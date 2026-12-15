@@ -10,7 +10,8 @@
   - Bật/tắt phím tắt toàn cục trong GNOME Settings (`custom-keybindings`).
   - Cấp/thu hồi quyền đọc `~/.icons` & cấu hình con trỏ GTK cho các ứng dụng Flatpak khác (`flatpak override --user`).
   - Áp dụng kích thước con trỏ tức thì khi thả thanh trượt.
-- **Tương thích Sandbox Flatpak:** Tự động nhận diện `/.flatpak-info`, quét `/run/host/usr/share/icons`, ghi cấu hình `dconf` qua portal và kiểm tra an toàn symlink khi giải nén.
+- **Tương thích Sandbox Flatpak:** Tự động nhận diện `/.flatpak-info`, chỉ quét theme của host qua `/run/host/usr/share/icons`, ghi cấu hình GNOME qua dconf của host và kiểm tra an toàn symlink khi giải nén.
+- **Tương thích GNOME Shell mới:** Khi áp dụng theme Xcursor cổ điển không có cursor scalable, tự tạo SVG/metadata trong dữ liệu người dùng để GNOME Shell có thể tải các con trỏ đó; không sửa theme gốc.
 
 ## Chạy trực tiếp từ mã nguồn
 ```bash

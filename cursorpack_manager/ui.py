@@ -6,12 +6,13 @@ import subprocess
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, QSize, Qt, QTimer, QUrl
+from PySide6.QtCore import QEvent, QPoint, QSize, Qt, QTimer, QUrl
 from PySide6.QtGui import (
     QAction,
     QColor,
     QCursor,
     QDesktopServices,
+    QEnterEvent,
     QIcon,
     QKeySequence,
     QPainter,
@@ -21,13 +22,13 @@ from PySide6.QtGui import (
 from PySide6.QtNetwork import QLocalServer
 from PySide6.QtWidgets import (
     QApplication,
+    QButtonGroup,
     QCheckBox,
     QComboBox,
     QFileDialog,
     QFormLayout,
     QFrame,
     QGridLayout,
-    QGroupBox,
     QHBoxLayout,
     QInputDialog,
     QLabel,
@@ -41,8 +42,8 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSlider,
     QSpinBox,
+    QStackedWidget,
     QSystemTrayIcon,
-    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -80,210 +81,328 @@ from .xcursor import (
     scan_themes,
 )
 
-OBSIDIAN_STYLESHEET = """
+ADWAITA_STYLESHEET = """
 QMainWindow, QWidget {
-    background-color: #0f1217;
-    color: #e2e8f0;
+    background-color: #181a1f;
+    color: #f3f4f6;
+    font-family: "Cantarell", "Noto Sans", "Inter", system-ui, sans-serif;
     font-size: 13px;
 }
+QScrollArea {
+    background-color: transparent;
+    border: none;
+}
+QScrollArea > QWidget > QWidget {
+    background-color: transparent;
+}
 QFrame#headerBar {
-    background-color: #141922;
-    border-bottom: 1px solid #232b38;
+    background-color: #1e2128;
+    border-bottom: 1px solid #303642;
 }
 QLabel#appTitle {
-    font-size: 17px;
+    font-size: 15px;
     font-weight: 700;
-    color: #f8fafc;
+    color: #ffffff;
 }
-QLabel#appSubtitle {
-    font-size: 12px;
-    color: #8b9bb4;
+QFrame#viewSwitcher {
+    background-color: #14161b;
+    border: 1px solid #343a47;
+    border-radius: 10px;
+    padding: 3px;
 }
-QLabel#envBadge {
-    background-color: #182232;
-    border: 1px solid #28384f;
-    border-radius: 11px;
-    padding: 3px 10px;
-    color: #7dd3fc;
-    font-size: 11px;
+QPushButton#viewTabBtn {
+    background-color: transparent;
+    border: none;
+    border-radius: 7px;
+    padding: 6px 16px;
+    color: #9ca3af;
     font-weight: 600;
+    font-size: 13px;
+}
+QPushButton#viewTabBtn:hover {
+    color: #ffffff;
+    background-color: #252932;
+}
+QPushButton#viewTabBtn:checked {
+    background-color: #3584e4;
+    color: #ffffff;
 }
 QLabel#activeBadge {
-    background-color: #132a2e;
-    border: 1px solid #1e4d56;
-    border-radius: 11px;
-    padding: 3px 10px;
-    color: #38bdf8;
-    font-size: 11px;
+    background-color: #1c2d42;
+    border: 1px solid #3584e4;
+    border-radius: 12px;
+    padding: 4px 12px;
+    color: #cfe3fc;
+    font-size: 12px;
     font-weight: 600;
 }
-QTabWidget::pane {
-    border: 1px solid #222a36;
-    border-radius: 8px;
-    background-color: #131720;
-    margin-top: -1px;
+QLabel#sectionTitle {
+    font-size: 13px;
+    font-weight: 700;
+    color: #f3f4f6;
+    padding-left: 2px;
 }
-QTabBar::tab {
-    background-color: #0f1217;
-    color: #8b9bb4;
-    padding: 8px 18px;
-    border: 1px solid transparent;
-    border-bottom: none;
-    border-top-left-radius: 7px;
-    border-top-right-radius: 7px;
-    margin-right: 4px;
+QLabel#mutedText {
+    font-size: 12px;
+    color: #9ca3af;
+    font-weight: 400;
 }
-QTabBar::tab:hover {
-    color: #cbd5e1;
-    background-color: #141922;
+QFrame#card {
+    background-color: #22252d;
+    border: 1px solid #333946;
+    border-radius: 12px;
 }
-QTabBar::tab:selected {
-    background-color: #131720;
-    color: #38bdf8;
-    border-color: #222a36;
-    font-weight: 600;
+QFrame#divider {
+    background-color: #333946;
+    max-height: 1px;
+    min-height: 1px;
 }
 QLineEdit, QComboBox, QSpinBox {
-    background-color: #181e29;
-    border: 1px solid #283244;
-    border-radius: 6px;
-    padding: 6px 10px;
-    color: #e2e8f0;
-    selection-background-color: #0284c7;
+    background-color: #2b2f3a;
+    border: 1px solid #414858;
+    border-radius: 8px;
+    padding: 7px 11px;
+    color: #f9fafb;
+    selection-background-color: #3584e4;
 }
 QLineEdit:focus, QComboBox:focus, QSpinBox:focus {
-    border-color: #38bdf8;
+    border: 1px solid #62a0ea;
+    background-color: #303542;
 }
 QComboBox::drop-down {
     border: none;
-    width: 22px;
+    width: 24px;
 }
-QListWidget {
-    background-color: #161b24;
-    border: 1px solid #252e3d;
+QComboBox QAbstractItemView, QMenu {
+    background-color: #252932;
+    border: 1px solid #414858;
     border-radius: 8px;
     padding: 4px;
+    color: #f3f4f6;
+    selection-background-color: #3584e4;
+    selection-color: #ffffff;
+}
+QMenu::item {
+    padding: 6px 14px;
+    border-radius: 6px;
+}
+QMenu::item:selected {
+    background-color: #3584e4;
+}
+QListWidget {
+    background-color: #22252d;
+    border: 1px solid #333946;
+    border-radius: 12px;
+    padding: 6px;
     outline: none;
 }
 QListWidget::item {
-    padding: 7px 8px;
-    border-radius: 6px;
-    margin: 1px 0;
+    padding: 9px 10px;
+    border-radius: 8px;
+    margin: 2px 0;
+    color: #e5e7eb;
+    border: 1px solid transparent;
 }
 QListWidget::item:hover {
-    background-color: #1c2432;
+    background-color: #2c313c;
 }
 QListWidget::item:selected {
-    background-color: #173247;
-    color: #7dd3fc;
-    border: 1px solid #275678;
+    background-color: #203754;
+    color: #ffffff;
+    border: 1px solid #3584e4;
 }
 QListWidget::indicator {
-    width: 15px;
-    height: 15px;
-    border-radius: 4px;
-    border: 1px solid #3c4a63;
-    background-color: #121721;
+    width: 16px;
+    height: 16px;
+    border-radius: 5px;
+    border: 1px solid #6b7280;
+    background-color: #181a1f;
+    margin-right: 4px;
 }
 QListWidget::indicator:checked {
-    background-color: #0284c7;
-    border-color: #38bdf8;
-}
-QGroupBox, QFrame#card {
-    background-color: #161b24;
-    border: 1px solid #242d3c;
-    border-radius: 8px;
-    margin-top: 10px;
-    padding-top: 12px;
-    font-weight: 600;
-    color: #cbd5e1;
-}
-QGroupBox::title {
-    subcontrol-origin: margin;
-    left: 12px;
-    padding: 0 6px;
-    color: #94a3b8;
+    background-color: #3584e4;
+    border-color: #62a0ea;
 }
 QPushButton {
-    background-color: #1a212e;
-    border: 1px solid #2c3648;
-    border-radius: 6px;
-    padding: 7px 12px;
-    color: #e2e8f0;
-    font-weight: 500;
-}
-QPushButton:hover {
-    background-color: #222b3b;
-    border-color: #38bdf8;
-}
-QPushButton:pressed {
-    background-color: #151b26;
-}
-QPushButton#primaryBtn {
-    background-color: #0284c7;
-    border: 1px solid #0ea5e9;
-    color: #ffffff;
+    background-color: #2c313b;
+    border: 1px solid #434a59;
+    border-radius: 8px;
+    padding: 7px 14px;
+    color: #f3f4f6;
     font-weight: 600;
 }
+QPushButton:hover {
+    background-color: #363c48;
+    border-color: #5b6478;
+}
+QPushButton:pressed {
+    background-color: #232730;
+}
+QPushButton:disabled {
+    background-color: #22252d;
+    border-color: #2e333e;
+    color: #6b7280;
+}
+QPushButton#primaryBtn {
+    background-color: #3584e4;
+    border: 1px solid #5298ec;
+    color: #ffffff;
+    font-weight: 700;
+}
 QPushButton#primaryBtn:hover {
-    background-color: #0369a1;
+    background-color: #4a94ec;
+}
+QPushButton#primaryBtn:pressed {
+    background-color: #1c71d8;
 }
 QPushButton#accentGhostBtn {
-    background-color: #142736;
-    border: 1px solid #234966;
-    color: #7dd3fc;
+    background-color: #22354d;
+    border: 1px solid #3584e4;
+    color: #dbeafe;
     font-weight: 600;
 }
 QPushButton#accentGhostBtn:hover {
-    background-color: #193347;
-    border-color: #38bdf8;
+    background-color: #2c4768;
+    border-color: #62a0ea;
+    color: #ffffff;
+}
+QPushButton#dangerBtn {
+    color: #fca5a5;
+    border-color: #5c3338;
 }
 QPushButton#dangerBtn:hover {
-    border-color: #f87171;
-    color: #fca5a5;
-    background-color: #2a181d;
+    border-color: #e01b24;
+    color: #ffffff;
+    background-color: #991b1b;
+}
+QPushButton#dangerBtn:disabled {
+    color: #6b7280;
+    border-color: #2e333e;
+    background-color: #22252d;
 }
 QCheckBox {
-    spacing: 8px;
-    color: #dce4ee;
+    spacing: 10px;
+    color: #e5e7eb;
+    background-color: transparent;
 }
 QCheckBox::indicator {
-    width: 16px;
-    height: 16px;
-    border-radius: 4px;
-    border: 1px solid #3c4a63;
-    background-color: #161c26;
+    width: 17px;
+    height: 17px;
+    border-radius: 5px;
+    border: 1px solid #6b7280;
+    background-color: #181a1f;
 }
 QCheckBox::indicator:checked {
-    background-color: #0284c7;
-    border-color: #38bdf8;
+    background-color: #3584e4;
+    border-color: #62a0ea;
 }
 QCheckBox::indicator:disabled {
-    background-color: #12161f;
-    border-color: #232b38;
+    background-color: #20232a;
+    border-color: #333946;
 }
 QSlider::groove:horizontal {
     height: 6px;
-    background: #232c3b;
+    background: #363c48;
     border-radius: 3px;
 }
 QSlider::sub-page:horizontal {
-    background: #0284c7;
+    background: #3584e4;
     border-radius: 3px;
 }
 QSlider::handle:horizontal {
-    background: #38bdf8;
-    width: 15px;
-    height: 15px;
-    margin: -5px 0;
-    border-radius: 7px;
+    background: #ffffff;
+    border: 2px solid #3584e4;
+    width: 16px;
+    height: 16px;
+    margin: -6px 0;
+    border-radius: 9px;
+}
+QScrollBar:vertical {
+    background: transparent;
+    width: 8px;
+    margin: 2px 0;
+}
+QScrollBar::handle:vertical {
+    background: rgba(255, 255, 255, 0.22);
+    border-radius: 4px;
+    min-height: 28px;
+}
+QScrollBar::handle:vertical:hover {
+    background: rgba(255, 255, 255, 0.38);
+}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
+    background: transparent;
+    height: 0px;
 }
 QStatusBar {
-    background-color: #0c0f14;
-    color: #8b9bb4;
-    border-top: 1px solid #1e2531;
+    background-color: #14161b;
+    color: #9ca3af;
+    border-top: 1px solid #2b303a;
+    padding: 2px 10px;
+}
+QToolTip {
+    background-color: #14161b;
+    color: #f9fafb;
+    border: 1px solid #414858;
+    border-radius: 6px;
+    padding: 4px 8px;
 }
 """
+
+OBSIDIAN_STYLESHEET = ADWAITA_STYLESHEET
+
+
+def _make_card() -> QFrame:
+    """Create a GNOME Adwaita-style rounded surface card."""
+    card = QFrame()
+    card.setObjectName("card")
+    return card
+
+
+def _make_section_title(text: str) -> QLabel:
+    """Create a clean section header label placed above an Adwaita card."""
+    lbl = QLabel(text)
+    lbl.setObjectName("sectionTitle")
+    return lbl
+
+
+def _make_info_btn(tooltip: str, on_click) -> QPushButton:
+    """Create a compact GNOME-style circular info button."""
+    btn = QPushButton("i")
+    btn.setFixedSize(24, 24)
+    btn.setToolTip(tooltip)
+    btn.setStyleSheet(
+        "QPushButton { border-radius: 12px; padding: 0px; font-weight: 700; "
+        "font-size: 12px; background-color: #2b2f3a; border: 1px solid #414858; color: #b4bcc8; }"
+        "QPushButton:hover { background-color: #363c48; color: #ffffff; border-color: #62a0ea; }"
+    )
+    btn.clicked.connect(on_click)
+    return btn
+
+
+def _make_clamped_scroll(max_width: int = 760) -> tuple[QScrollArea, QVBoxLayout]:
+    """Create a centered, horizontally clamped scroll page (AdwPreferencesPage style)."""
+    scroll = QScrollArea()
+    scroll.setWidgetResizable(True)
+    scroll.setFrameShape(QFrame.Shape.NoFrame)
+
+    outer = QWidget()
+    outer_hbox = QHBoxLayout(outer)
+    outer_hbox.setContentsMargins(24, 24, 24, 28)
+    outer_hbox.addStretch(1)
+
+    col_widget = QWidget()
+    col_widget.setMaximumWidth(max_width)
+    col_widget.setMinimumWidth(520)
+    col_vbox = QVBoxLayout(col_widget)
+    col_vbox.setContentsMargins(0, 0, 0, 0)
+    col_vbox.setSpacing(18)
+
+    outer_hbox.addWidget(col_widget, 10)
+    outer_hbox.addStretch(1)
+    scroll.setWidget(outer)
+    return scroll, col_vbox
 
 
 class CheckerboardCanvas(QLabel):
@@ -294,7 +413,10 @@ class CheckerboardCanvas(QLabel):
         self.setFixedSize(size, size)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._pixmap: QPixmap | None = None
+        self._xhot = 0
+        self._yhot = 0
         self._light_bg = False
+        self._hovering = False
 
     def set_light_background(self, light: bool) -> None:
         self._light_bg = light
@@ -302,21 +424,33 @@ class CheckerboardCanvas(QLabel):
 
     def set_cursor_frame(self, pixmap: QPixmap | None, xhot: int = 0, yhot: int = 0) -> None:
         self._pixmap = pixmap
-        if pixmap and not pixmap.isNull():
+        self._xhot = xhot
+        self._yhot = yhot
+        if self._hovering and pixmap and not pixmap.isNull():
             hx = max(0, min(xhot, pixmap.width() - 1))
             hy = max(0, min(yhot, pixmap.height() - 1))
             self.setCursor(QCursor(pixmap, hx, hy))
-        else:
+        elif self._hovering:
             self.unsetCursor()
         self.update()
+
+    def enterEvent(self, event: QEnterEvent) -> None:
+        self._hovering = True
+        self.set_cursor_frame(self._pixmap, self._xhot, self._yhot)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event: QEvent) -> None:
+        self._hovering = False
+        self.unsetCursor()
+        super().leaveEvent(event)
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         tile = 8
         if self._light_bg:
-            c1, c2, border = QColor("#e2e8f0"), QColor("#cbd5e1"), QColor("#94a3b8")
+            c1, c2, border = QColor("#e5e7eb"), QColor("#d1d5db"), QColor("#9ca3af")
         else:
-            c1, c2, border = QColor("#181f2a"), QColor("#212a38"), QColor("#2d384b")
+            c1, c2, border = QColor("#181b22"), QColor("#212630"), QColor("#3c4352")
 
         for y in range(0, self.height(), tile):
             for x in range(0, self.width(), tile):
@@ -341,11 +475,12 @@ class CheckerboardCanvas(QLabel):
         painter.end()
 
 
-class CursorPreviewWidget(QGroupBox):
+class CursorPreviewWidget(QFrame):
     """Displays static and animated Xcursor previews with parent theme inheritance & dark/light toggle."""
 
     def __init__(self, i18n: Translator, inherit_enabled: bool = True):
-        super().__init__(i18n.tr("preview_title"))
+        super().__init__()
+        self.setObjectName("card")
         self.i18n = i18n
         self._inherit_enabled = inherit_enabled
         self._current_theme_path: Path | None = None
@@ -355,38 +490,46 @@ class CursorPreviewWidget(QGroupBox):
         self._frame_idx = 0
 
         outer = QVBoxLayout(self)
-        outer.setSpacing(8)
+        outer.setContentsMargins(16, 14, 16, 14)
+        outer.setSpacing(10)
 
-        top_bar = QHBoxLayout()
-        hint = QLabel(i18n.tr("preview_hint"))
-        hint.setStyleSheet("font-size: 11px; color: #7c8da6; font-weight: 400;")
+        header_row = QHBoxLayout()
+        header_row.setSpacing(8)
+        title_lbl = QLabel(i18n.tr("preview_title"))
+        title_lbl.setObjectName("sectionTitle")
+
+        info_btn = _make_info_btn(
+            i18n.tr("preview_hint"),
+            lambda: QMessageBox.information(self, i18n.tr("preview_title"), i18n.tr("preview_hint")),
+        )
 
         self.inherit_toggle = QCheckBox(i18n.tr("preview_inherit_chk"))
         self.inherit_toggle.setChecked(inherit_enabled)
-        self.inherit_toggle.setStyleSheet("font-size: 11px; color: #94a3b8; font-weight: 400;")
+        self.inherit_toggle.setStyleSheet("font-size: 12px; color: #b4bcc8; font-weight: 400;")
         self.inherit_toggle.toggled.connect(self._on_inherit_toggled)
 
         self.bg_toggle = QCheckBox(i18n.tr("preview_light_bg"))
-        self.bg_toggle.setStyleSheet("font-size: 11px; color: #94a3b8; font-weight: 400;")
+        self.bg_toggle.setStyleSheet("font-size: 12px; color: #b4bcc8; font-weight: 400;")
         self.bg_toggle.toggled.connect(self._toggle_bg)
 
-        top_bar.addWidget(hint)
-        top_bar.addStretch()
-        top_bar.addWidget(self.inherit_toggle)
-        top_bar.addWidget(self.bg_toggle)
-        outer.addLayout(top_bar)
+        header_row.addWidget(title_lbl)
+        header_row.addWidget(info_btn)
+        header_row.addStretch()
+        header_row.addWidget(self.inherit_toggle)
+        header_row.addWidget(self.bg_toggle)
+        outer.addLayout(header_row)
 
         self._preview_content = QWidget()
         self._preview_grid = QGridLayout(self._preview_content)
-        self._preview_grid.setSpacing(8)
+        self._preview_grid.setContentsMargins(4, 6, 4, 6)
+        self._preview_grid.setSpacing(12)
         self._preview_scroll = QScrollArea()
         self._preview_scroll.setWidgetResizable(True)
         self._preview_scroll.setFrameShape(QFrame.Shape.NoFrame)
         self._preview_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self._preview_scroll.setMinimumHeight(150)
-        self._preview_scroll.setMaximumHeight(250)
+        self._preview_scroll.setMinimumHeight(210)
         self._preview_scroll.setWidget(self._preview_content)
-        outer.addWidget(self._preview_scroll)
+        outer.addWidget(self._preview_scroll, 1)
 
         self._anim_timer = QTimer(self)
         self._anim_timer.timeout.connect(self._advance_animation)
@@ -439,15 +582,15 @@ class CursorPreviewWidget(QGroupBox):
         for idx, (name, (cpath, inherited_from)) in enumerate(sorted(cursor_files.items())):
             tile = QWidget()
             cell = QVBoxLayout(tile)
-            cell.setContentsMargins(2, 2, 2, 2)
-            cell.setSpacing(3)
+            cell.setContentsMargins(4, 4, 4, 4)
+            cell.setSpacing(5)
             cell.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            canvas = CheckerboardCanvas(56)
+            canvas = CheckerboardCanvas(60)
             canvas.set_light_background(self.bg_toggle.isChecked())
             lbl = QLabel(name)
             lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
             lbl.setWordWrap(True)
-            lbl.setStyleSheet("font-size: 11px; color: #94a3b8; font-weight: 400;")
+            lbl.setStyleSheet("font-size: 11px; color: #a3a3a3; font-weight: 400;")
             cell.addWidget(canvas, alignment=Qt.AlignmentFlag.AlignCenter)
             cell.addWidget(lbl)
             self._preview_grid.addWidget(tile, idx // 4, idx % 4)
@@ -487,7 +630,8 @@ class MainWindow(QMainWindow):
         self.i18n = Translator(self.settings.get("language", "auto"))
 
         self.setWindowTitle(APP_NAME)
-        self.resize(1040, 710)
+        self.resize(1080, 740)
+        self.setMinimumSize(860, 600)
 
         self.themes: list[dict] = []
         self.current_id: str = self.settings.get("active_theme", "")
@@ -574,26 +718,42 @@ class MainWindow(QMainWindow):
         root_vbox.setSpacing(0)
         self.setCentralWidget(root_container)
 
-        # Header Bar
+        # GNOME-style HeaderBar with centered ViewSwitcher
         header = QFrame()
         header.setObjectName("headerBar")
         hl = QHBoxLayout(header)
-        hl.setContentsMargins(16, 10, 16, 10)
-        hl.setSpacing(10)
+        hl.setContentsMargins(20, 10, 20, 10)
+        hl.setSpacing(12)
 
-        title_col = QVBoxLayout()
-        title_col.setSpacing(1)
-        lbl_title = QLabel(f"{APP_NAME}  v{APP_VERSION}")
+        lbl_title = QLabel(APP_NAME)
         lbl_title.setObjectName("appTitle")
-        lbl_sub = QLabel(self.tr_key("app_subtitle"))
-        lbl_sub.setObjectName("appSubtitle")
-        title_col.addWidget(lbl_title)
-        title_col.addWidget(lbl_sub)
-        hl.addLayout(title_col)
-        hl.addStretch()
+        hl.addWidget(lbl_title)
+        hl.addStretch(1)
 
-        self.env_badge = QLabel(f"{self.de_name} · {self.display_proto}")
-        self.env_badge.setObjectName("envBadge")
+        switcher_frame = QFrame()
+        switcher_frame.setObjectName("viewSwitcher")
+        sw_layout = QHBoxLayout(switcher_frame)
+        sw_layout.setContentsMargins(3, 3, 3, 3)
+        sw_layout.setSpacing(4)
+
+        self.view_group = QButtonGroup(self)
+        self.view_group.setExclusive(True)
+        tab_labels = (
+            self.tr_key("tab_library"),
+            self.tr_key("tab_automation"),
+            self.tr_key("tab_about"),
+        )
+        for idx, text in enumerate(tab_labels):
+            btn = QPushButton(text)
+            btn.setObjectName("viewTabBtn")
+            btn.setCheckable(True)
+            btn.setChecked(idx == 0)
+            self.view_group.addButton(btn, idx)
+            sw_layout.addWidget(btn)
+
+        hl.addWidget(switcher_frame)
+        hl.addStretch(1)
+
         self.active_badge = QLabel(f"{self.tr_key('active_prefix')}: —")
         self.active_badge.setObjectName("activeBadge")
 
@@ -601,29 +761,25 @@ class MainWindow(QMainWindow):
         hdr_rand_btn.setObjectName("accentGhostBtn")
         hdr_rand_btn.clicked.connect(self.randomize)
 
-        hl.addWidget(self.env_badge)
         hl.addWidget(self.active_badge)
         hl.addWidget(hdr_rand_btn)
         root_vbox.addWidget(header)
 
-        # Main Tabs
-        body_wrap = QWidget()
-        body_layout = QVBoxLayout(body_wrap)
-        body_layout.setContentsMargins(12, 10, 12, 10)
-        self.tabs = QTabWidget()
-        body_layout.addWidget(self.tabs)
-        root_vbox.addWidget(body_wrap, 1)
+        # Main Stacked Pages (no outer QTabWidget border)
+        self.pages = QStackedWidget()
+        root_vbox.addWidget(self.pages, 1)
 
-        # === TAB 1: LIBRARY ===
+        # === PAGE 1: LIBRARY ===
         home = QWidget()
         home_layout = QHBoxLayout(home)
-        home_layout.setContentsMargins(12, 12, 12, 12)
-        home_layout.setSpacing(14)
+        home_layout.setContentsMargins(20, 18, 20, 18)
+        home_layout.setSpacing(20)
 
         left = QVBoxLayout()
-        left.setSpacing(8)
+        left.setSpacing(10)
 
         filter_row = QHBoxLayout()
+        filter_row.setSpacing(8)
         self.search = QLineEdit()
         self.search.setPlaceholderText(self.tr_key("search_placeholder"))
         self.search.setClearButtonEnabled(True)
@@ -643,34 +799,17 @@ class MainWindow(QMainWindow):
         filter_row.addWidget(self.source_filter, 2)
         left.addLayout(filter_row)
 
-        pool_bar = QHBoxLayout()
-        pool_hint = QLabel(self.tr_key("pool_hint"))
-        pool_hint.setStyleSheet("font-size: 11px; color: #8b9bb4;")
-        btn_check_user = QPushButton(self.tr_key("btn_select_all_user"))
-        btn_check_user.setStyleSheet("padding: 3px 8px; font-size: 11px;")
-        btn_check_user.clicked.connect(self._select_all_user_in_pool)
-        btn_uncheck_all = QPushButton(self.tr_key("btn_uncheck_all"))
-        btn_uncheck_all.setStyleSheet("padding: 3px 8px; font-size: 11px;")
-        btn_uncheck_all.clicked.connect(self._clear_all_in_pool)
-        pool_bar.addWidget(pool_hint)
-        pool_bar.addStretch()
-        pool_bar.addWidget(btn_check_user)
-        pool_bar.addWidget(btn_uncheck_all)
-        left.addLayout(pool_bar)
-
         self.list = QListWidget()
-        self.list.setIconSize(QSize(22, 22))
+        self.list.setIconSize(QSize(24, 24))
         self.list.currentItemChanged.connect(self.show_details)
         self.list.itemChanged.connect(self._on_list_item_checked)
         self.list.itemDoubleClicked.connect(lambda _: self.apply_selected())
         left.addWidget(self.list, 1)
 
         row1 = QHBoxLayout()
-        row1.setSpacing(6)
-        btn_refresh = QPushButton(self.tr_key("btn_refresh"))
-        btn_refresh.clicked.connect(self.refresh)
-
+        row1.setSpacing(8)
         btn_import = QPushButton(self.tr_key("btn_import"))
+        btn_import.setObjectName("accentGhostBtn")
         import_menu = QMenu(btn_import)
         act_import_archive = QAction(self.tr_key("act_import_archive"), self)
         act_import_archive.triggered.connect(self.import_pack_archive)
@@ -680,49 +819,88 @@ class MainWindow(QMainWindow):
         import_menu.addAction(act_import_folder)
         btn_import.setMenu(import_menu)
 
-        btn_rename = QPushButton(self.tr_key("btn_rename"))
-        btn_rename.clicked.connect(self.rename_pack)
+        btn_refresh = QPushButton(self.tr_key("btn_refresh"))
+        btn_refresh.clicked.connect(self.refresh)
 
-        btn_export = QPushButton(self.tr_key("btn_export"))
-        btn_export.clicked.connect(self.export_pack)
+        btn_pool = QPushButton(self.tr_key("btn_pool_menu"))
+        pool_menu = QMenu(btn_pool)
+        act_check_user = QAction(self.tr_key("btn_select_all_user"), self)
+        act_check_user.triggered.connect(self._select_all_user_in_pool)
+        act_uncheck_all = QAction(self.tr_key("btn_uncheck_all"), self)
+        act_uncheck_all.triggered.connect(self._clear_all_in_pool)
+        pool_menu.addAction(act_check_user)
+        pool_menu.addAction(act_uncheck_all)
+        btn_pool.setMenu(pool_menu)
 
-        btn_delete = QPushButton(self.tr_key("btn_delete"))
-        btn_delete.setObjectName("dangerBtn")
-        btn_delete.clicked.connect(self.delete_pack)
-
-        for b in (btn_refresh, btn_import, btn_rename, btn_export, btn_delete):
-            row1.addWidget(b)
+        row1.addWidget(btn_import, 2)
+        row1.addWidget(btn_refresh, 1)
+        row1.addWidget(btn_pool, 1)
         left.addLayout(row1)
 
         # Right pane
         right = QVBoxLayout()
-        right.setSpacing(10)
+        right.setSpacing(14)
 
-        detail_header = QHBoxLayout()
+        detail_card = _make_card()
+        detail_vbox = QVBoxLayout(detail_card)
+        detail_vbox.setContentsMargins(18, 14, 18, 14)
+        detail_vbox.setSpacing(8)
+
+        title_row = QHBoxLayout()
+        title_row.setSpacing(8)
         self.title = QLabel(self.tr_key("select_pack_title"))
-        self.title.setStyleSheet("font-size: 19px; font-weight: 700; color: #f8fafc;")
-        self.btn_open_dir = QPushButton(self.tr_key("btn_open_dir"))
-        self.btn_open_dir.setStyleSheet("padding: 4px 10px; font-size: 12px;")
-        self.btn_open_dir.clicked.connect(self.open_selected_folder)
-        detail_header.addWidget(self.title, 1)
-        detail_header.addWidget(self.btn_open_dir)
-        right.addLayout(detail_header)
+        self.title.setStyleSheet("font-size: 19px; font-weight: 700; color: #ffffff;")
+        self.btn_pack_info = _make_info_btn("Details", self._show_pack_details_dialog)
+        self.btn_pack_info.setEnabled(False)
+        title_row.addWidget(self.title, 1)
+        title_row.addWidget(self.btn_pack_info)
+        detail_vbox.addLayout(title_row)
 
         self.info = QLabel(self.tr_key("scan_hint"))
         self.info.setWordWrap(True)
-        self.info.setStyleSheet("color: #94a3b8; line-height: 1.35;")
-        right.addWidget(self.info)
+        self.info.setStyleSheet("color: #9ca3af; font-size: 12px;")
+        detail_vbox.addWidget(self.info)
+
+        pack_actions = QHBoxLayout()
+        pack_actions.setSpacing(8)
+        self.btn_open_dir = QPushButton(self.tr_key("btn_open_dir"))
+        self.btn_open_dir.setStyleSheet("padding: 5px 11px; font-size: 12px;")
+        self.btn_open_dir.clicked.connect(self.open_selected_folder)
+
+        self.btn_rename = QPushButton(self.tr_key("btn_rename"))
+        self.btn_rename.setStyleSheet("padding: 5px 11px; font-size: 12px;")
+        self.btn_rename.clicked.connect(self.rename_pack)
+
+        self.btn_export = QPushButton(self.tr_key("btn_export"))
+        self.btn_export.setStyleSheet("padding: 5px 11px; font-size: 12px;")
+        self.btn_export.clicked.connect(self.export_pack)
+
+        self.btn_delete = QPushButton(self.tr_key("btn_delete"))
+        self.btn_delete.setObjectName("dangerBtn")
+        self.btn_delete.setStyleSheet("padding: 5px 11px; font-size: 12px;")
+        self.btn_delete.clicked.connect(self.delete_pack)
+
+        for b in (self.btn_open_dir, self.btn_rename, self.btn_export, self.btn_delete):
+            pack_actions.addWidget(b)
+        pack_actions.addStretch()
+        detail_vbox.addLayout(pack_actions)
+        right.addWidget(detail_card)
 
         self.preview = CursorPreviewWidget(
             self.i18n, inherit_enabled=bool(self.settings.get("preview_inherit_parent", True))
         )
         self.preview.inherit_toggle.toggled.connect(self._on_preview_inherit_saved)
-        right.addWidget(self.preview)
+        right.addWidget(self.preview, 1)
 
-        sizebox = QGroupBox(self.tr_key("size_group"))
-        size_vbox = QVBoxLayout(sizebox)
-        size_vbox.setSpacing(6)
+        size_card = _make_card()
+        size_vbox = QVBoxLayout(size_card)
+        size_vbox.setContentsMargins(16, 14, 16, 14)
+        size_vbox.setSpacing(10)
+        size_title = _make_section_title(self.tr_key("size_group"))
+        size_vbox.addWidget(size_title)
+
         sz = QHBoxLayout()
+        sz.setSpacing(10)
         self.size = QSlider(Qt.Orientation.Horizontal)
         self.size.setRange(16, 64)
         self.size.setTickInterval(8)
@@ -730,6 +908,7 @@ class MainWindow(QMainWindow):
         self.size_label = QLabel(f"{self.size.value()} px")
         self.size_label.setMinimumWidth(46)
         self.size_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.size_label.setStyleSheet("font-weight: 600; color: #ffffff;")
         self.size.valueChanged.connect(self._on_size_changed)
         self.size.sliderReleased.connect(self._on_size_released)
 
@@ -739,7 +918,7 @@ class MainWindow(QMainWindow):
         self.size_preset.currentTextChanged.connect(self._on_preset_selected)
 
         self.btn_apply_size = QPushButton(self.tr_key("btn_apply_size"))
-        self.btn_apply_size.setStyleSheet("padding: 4px 10px; font-size: 12px;")
+        self.btn_apply_size.setStyleSheet("padding: 6px 12px; font-size: 12px;")
         self.btn_apply_size.clicked.connect(self._apply_current_size_now)
 
         sz.addWidget(self.size, 3)
@@ -749,53 +928,52 @@ class MainWindow(QMainWindow):
         size_vbox.addLayout(sz)
 
         self.instant_size_chk = QCheckBox(self.tr_key("chk_instant_size"))
-        self.instant_size_chk.setStyleSheet("font-size: 12px; color: #94a3b8; font-weight: 400;")
+        self.instant_size_chk.setStyleSheet("font-size: 12px; color: #b8b8b8; font-weight: 400;")
         self.instant_size_chk.setChecked(bool(self.settings.get("instant_size_apply", True)))
         self.instant_size_chk.toggled.connect(self._on_instant_size_toggled)
         size_vbox.addWidget(self.instant_size_chk)
-        right.addWidget(sizebox)
+        right.addWidget(size_card)
 
         action_row = QHBoxLayout()
+        action_row.setSpacing(10)
         self.apply_btn = QPushButton(self.tr_key("btn_apply_selected"))
         self.apply_btn.setObjectName("primaryBtn")
+        self.apply_btn.setMinimumHeight(38)
         self.apply_btn.clicked.connect(self.apply_selected)
 
         self.random_btn = QPushButton(self.tr_key("btn_random_now"))
+        self.random_btn.setMinimumHeight(38)
         self.random_btn.clicked.connect(self.randomize)
 
         action_row.addWidget(self.apply_btn, 2)
         action_row.addWidget(self.random_btn, 1)
         right.addLayout(action_row)
-        right.addStretch()
 
         home_layout.addLayout(left, 5)
-        home_layout.addLayout(right, 5)
-        self.tabs.addTab(home, self.tr_key("tab_library"))
+        home_layout.addLayout(right, 6)
+        self.pages.addWidget(home)
 
-        # === TAB 2: AUTOMATION & SYSTEM INTEGRATION TOGGLES ===
-        auto_scroll = QScrollArea()
-        auto_scroll.setWidgetResizable(True)
-        auto_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        settings_page = QWidget()
-        auto_vbox = QVBoxLayout(settings_page)
-        auto_vbox.setContentsMargins(16, 16, 16, 16)
-        auto_vbox.setSpacing(14)
+        # === PAGE 2: AUTOMATION & SYSTEM INTEGRATION TOGGLES ===
+        auto_scroll, auto_vbox = _make_clamped_scroll(760)
 
         # Group 1: Shuffle Bag & Timer
-        g_rand = QGroupBox(self.tr_key("grp_shuffle"))
+        auto_vbox.addWidget(_make_section_title(self.tr_key("grp_shuffle")))
+        g_rand = _make_card()
         f_rand = QFormLayout(g_rand)
-        f_rand.setSpacing(10)
+        f_rand.setContentsMargins(18, 16, 18, 16)
+        f_rand.setSpacing(12)
 
         self.random_check = QCheckBox(self.tr_key("chk_random_enabled"))
         self.random_check.setChecked(bool(self.settings.get("random_enabled", False)))
 
         interval_row = QHBoxLayout()
+        interval_row.setSpacing(12)
         self.interval = QSpinBox()
         self.interval.setRange(1, 1440)
         self.interval.setSuffix(self.tr_key("suffix_minutes"))
         self.interval.setValue(max(1, int(self.settings.get("interval_minutes", 30))))
         self.countdown_lbl = QLabel(self.tr_key("status_off"))
-        self.countdown_lbl.setStyleSheet("color: #38bdf8; font-weight: 600;")
+        self.countdown_lbl.setStyleSheet("color: #99c1f1; font-weight: 600;")
         interval_row.addWidget(self.interval)
         interval_row.addWidget(self.countdown_lbl)
         interval_row.addStretch()
@@ -810,10 +988,11 @@ class MainWindow(QMainWindow):
             self.pool_mode_combo.setCurrentIndex(idx_mode)
 
         bag_row = QHBoxLayout()
+        bag_row.setSpacing(10)
         self.bag_status_lbl = QLabel("Shuffle Bag: —")
-        self.bag_status_lbl.setStyleSheet("color: #94a3b8; font-weight: 400;")
+        self.bag_status_lbl.setObjectName("mutedText")
         btn_reset_bag = QPushButton(self.tr_key("btn_reset_bag"))
-        btn_reset_bag.setStyleSheet("padding: 4px 10px; font-size: 12px;")
+        btn_reset_bag.setStyleSheet("padding: 5px 12px; font-size: 12px;")
         btn_reset_bag.clicked.connect(self._reset_shuffle_bag)
         bag_row.addWidget(self.bag_status_lbl, 1)
         bag_row.addWidget(btn_reset_bag)
@@ -833,9 +1012,11 @@ class MainWindow(QMainWindow):
         auto_vbox.addWidget(g_rand)
 
         # Group 2: 2-Way GNOME & Flatpak System Toggles
-        g_toggles = QGroupBox(self.tr_key("grp_toggles"))
+        auto_vbox.addWidget(_make_section_title(self.tr_key("grp_toggles")))
+        g_toggles = _make_card()
         f_toggles = QFormLayout(g_toggles)
-        f_toggles.setSpacing(10)
+        f_toggles.setContentsMargins(18, 16, 18, 16)
+        f_toggles.setSpacing(12)
 
         self.autostart_toggle = QCheckBox(self.tr_key("chk_autostart"))
         self.autostart_toggle.toggled.connect(self._on_autostart_toggled)
@@ -844,6 +1025,7 @@ class MainWindow(QMainWindow):
         self.gnome_shortcut_toggle.toggled.connect(self._on_gnome_shortcut_toggled)
 
         gnome_sc_row = QHBoxLayout()
+        gnome_sc_row.setSpacing(8)
         self.gnome_accel = QLineEdit(self.settings.get("gnome_shortcut", "<Primary><Alt>r"))
         self.gnome_accel.setPlaceholderText("<Primary><Alt>r")
         btn_update_gnome = QPushButton(self.tr_key("btn_update_accel"))
@@ -860,9 +1042,10 @@ class MainWindow(QMainWindow):
         self.hotkey.setPlaceholderText("Ctrl+Alt+R")
 
         cli_row = QHBoxLayout()
+        cli_row.setSpacing(8)
         cli_hint = QLineEdit(build_cli_command("--random"))
         cli_hint.setReadOnly(True)
-        cli_hint.setStyleSheet("color: #94a3b8; font-family: monospace; font-size: 12px;")
+        cli_hint.setStyleSheet("color: #a3a3a3; font-family: monospace; font-size: 12px;")
         self.btn_desktop_launcher = QPushButton(self.tr_key("btn_install_desktop"))
         self.btn_desktop_launcher.setVisible(not IS_FLATPAK)
         self.btn_desktop_launcher.clicked.connect(self._on_toggle_desktop_launcher)
@@ -878,12 +1061,14 @@ class MainWindow(QMainWindow):
         auto_vbox.addWidget(g_toggles)
 
         # Group 3: GNOME Window Close, Tray & Language
-        g_tray = QGroupBox(self.tr_key("grp_tray"))
+        auto_vbox.addWidget(_make_section_title(self.tr_key("grp_tray")))
+        g_tray = _make_card()
         f_tray = QFormLayout(g_tray)
-        f_tray.setSpacing(10)
+        f_tray.setContentsMargins(18, 16, 18, 16)
+        f_tray.setSpacing(12)
 
         tray_info = QLabel(f"{self.tr_key('lbl_tray_status')}: {self.tray_status_msg}")
-        tray_info.setStyleSheet("color: #4ade80;" if self.tray_supported else "color: #fbbf24;")
+        tray_info.setStyleSheet("color: #33d17a;" if self.tray_supported else "color: #f6d32d;")
 
         self.close_behavior_combo = QComboBox()
         self.close_behavior_combo.addItem(self.tr_key("close_auto"), "auto")
@@ -910,27 +1095,45 @@ class MainWindow(QMainWindow):
         save_row = QHBoxLayout()
         save_btn = QPushButton(self.tr_key("btn_save_all"))
         save_btn.setObjectName("primaryBtn")
+        save_btn.setMinimumHeight(38)
         save_btn.clicked.connect(self.save_preferences)
         save_row.addStretch()
         save_row.addWidget(save_btn)
         auto_vbox.addLayout(save_row)
         auto_vbox.addStretch()
 
-        auto_scroll.setWidget(settings_page)
-        self.tabs.addTab(auto_scroll, self.tr_key("tab_automation"))
+        self.pages.addWidget(auto_scroll)
 
-        # === TAB 3: ABOUT & DIAGNOSTICS ===
-        about = QWidget()
-        al = QVBoxLayout(about)
-        al.setContentsMargins(18, 18, 18, 18)
-        al.setSpacing(12)
+        # === PAGE 3: ABOUT & DIAGNOSTICS ===
+        about_scroll, al = _make_clamped_scroll(760)
 
-        h_about = QLabel(f"{APP_NAME} v{APP_VERSION} · {APP_ID}")
-        h_about.setStyleSheet("font-size: 16px; font-weight: 700; color: #38bdf8;")
-        al.addWidget(h_about)
+        hero = QWidget()
+        hero_vbox = QVBoxLayout(hero)
+        hero_vbox.setContentsMargins(0, 8, 0, 8)
+        hero_vbox.setSpacing(6)
+        hero_vbox.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-        diag_box = QGroupBox("Environment & Sandbox Diagnostics")
+        h_about = QLabel(APP_NAME)
+        h_about.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        h_about.setStyleSheet("font-size: 22px; font-weight: 700; color: #ffffff;")
+        hero_vbox.addWidget(h_about)
+
+        ver_pill = QLabel(f"v{APP_VERSION}  ·  {APP_ID}")
+        ver_pill.setObjectName("activeBadge")
+        ver_pill.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        hero_vbox.addWidget(ver_pill, alignment=Qt.AlignmentFlag.AlignCenter)
+
+        sub_about = QLabel(self.tr_key("app_subtitle"))
+        sub_about.setObjectName("mutedText")
+        sub_about.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        hero_vbox.addWidget(sub_about)
+        al.addWidget(hero)
+
+        al.addWidget(_make_section_title("Environment & Sandbox Diagnostics"))
+        diag_box = _make_card()
         df = QFormLayout(diag_box)
+        df.setContentsMargins(18, 16, 18, 16)
+        df.setSpacing(10)
         df.addRow("Desktop / Session:", QLabel(f"{self.de_name} ({self.display_proto})"))
         df.addRow("Flatpak Sandbox:", QLabel("Active (/.flatpak-info)" if IS_FLATPAK else "Host / Native"))
         df.addRow("System Tray:", QLabel(self.tray_status_msg))
@@ -939,22 +1142,24 @@ class MainWindow(QMainWindow):
         df.addRow("Config File:", QLabel(str(CONFIG_FILE)))
         al.addWidget(diag_box)
 
-        for text in (
-            "• Applies Xcursor themes natively via gsettings (org.gnome.desktop.interface) for GNOME Shell Wayland/X11, and synchronizes GTK 3/4, ~/.icons/default, and ~/.Xresources.",
-            "• Non-repeating Shuffle Bag rotation cycles cleanly through every checked cursor pack before repeating.",
-            "• Supports CLI flags --random, --apply <id>, --size <px>, --status, and --background with single-instance IPC.",
-        ):
-            lbl = QLabel(text)
-            lbl.setWordWrap(True)
-            lbl.setStyleSheet("color: #cbd5e1;")
-            al.addWidget(lbl)
+        how_row = QHBoxLayout()
+        btn_how = QPushButton(self.tr_key("how_it_works_btn"))
+        btn_how.clicked.connect(self._show_how_it_works_dialog)
+        how_row.addStretch()
+        how_row.addWidget(btn_how)
+        how_row.addStretch()
+        al.addLayout(how_row)
         al.addStretch()
-        self.tabs.addTab(about, self.tr_key("tab_about"))
+        self.pages.addWidget(about_scroll)
 
         self.status_active_lbl = QLabel()
         self.statusBar().addPermanentWidget(self.status_active_lbl)
         self._update_status_indicator()
-        self.tabs.currentChanged.connect(lambda _: self._sync_system_toggles())
+        self.view_group.idClicked.connect(self._on_view_switched)
+
+    def _on_view_switched(self, idx: int) -> None:
+        self.pages.setCurrentIndex(idx)
+        self._sync_system_toggles()
 
     # --- 2-Way System Toggle Sync & Handlers ---
     def _sync_system_toggles(self) -> None:
@@ -1142,8 +1347,8 @@ class MainWindow(QMainWindow):
         pix.fill(Qt.GlobalColor.transparent)
         p = QPainter(pix)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setBrush(QColor("#38bdf8"))
-        p.setPen(QColor("#0f172a"))
+        p.setBrush(QColor("#3584e4"))
+        p.setPen(QColor("#1c1c1c"))
         p.drawPolygon(
             [
                 QPoint(7, 4),
@@ -1219,6 +1424,10 @@ class MainWindow(QMainWindow):
 
         super().closeEvent(event)
 
+    def _format_theme_label(self, t: dict) -> str:
+        active_tag = f"  •  {self.tr_key('tag_active')}" if t["id"] == self.current_id else ""
+        return f"{t['name']}{active_tag}"
+
     # --- Theme Library & Pool Checkboxes ---
     def refresh(self) -> None:
         self.themes = scan_themes()
@@ -1229,14 +1438,12 @@ class MainWindow(QMainWindow):
             self.save_settings()
 
         included_set = set(self.settings.get("random_included", []))
-        active_label = self.tr_key("tag_active")
 
         self._populating_list = True
         self.list.clear()
         for t in self.themes:
-            tag = "USER" if t["user"] else "SYS"
-            active_tag = f"  • {active_label}" if t["id"] == self.current_id else ""
-            item = QListWidgetItem(f"{t['name']}  ({t['id']})  [{tag}]{active_tag}")
+            item = QListWidgetItem(self._format_theme_label(t))
+            item.setToolTip(f"{t['id']} ({'User' if t['user'] else 'System'})")
             item.setData(Qt.ItemDataRole.UserRole, t["id"])
             item.setData(Qt.ItemDataRole.UserRole + 1, t["user"])
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
@@ -1319,7 +1526,7 @@ class MainWindow(QMainWindow):
                 or (mode == 2 and not is_user)
                 or (mode == 3 and is_checked)
             )
-            match_text = q in item.text().lower()
+            match_text = q in item.text().lower() or q in str(item.data(Qt.ItemDataRole.UserRole) or "").lower()
             item.setHidden(not (match_source and match_text))
 
     def selected(self) -> dict | None:
@@ -1333,8 +1540,23 @@ class MainWindow(QMainWindow):
         t = self.selected()
         if not t:
             self.preview.clear_preview()
+            for btn in (self.btn_pack_info, self.btn_open_dir, self.btn_export, self.btn_rename, self.btn_delete):
+                btn.setEnabled(False)
             return
+        self.btn_pack_info.setEnabled(True)
+        self.btn_open_dir.setEnabled(True)
+        self.btn_export.setEnabled(True)
+        self.btn_rename.setEnabled(bool(t["user"]))
+        self.btn_delete.setEnabled(bool(t["user"]))
         self.title.setText(t["name"])
+        kind = "User" if t["user"] else "System"
+        self.info.setText(self.tr_key("summary_short", kind=kind, count=t["count"]))
+        self.preview.load_theme(Path(t["path"]), self.size.value())
+
+    def _show_pack_details_dialog(self) -> None:
+        t = self.selected()
+        if not t:
+            return
         kind = self.tr_key("kind_user") if t["user"] else self.tr_key("kind_system")
         comment_block = f"\n{self.tr_key('detail_desc')}: {t['comment']}" if t["comment"] else ""
         line1 = self.tr_key(
@@ -1344,8 +1566,16 @@ class MainWindow(QMainWindow):
             inherits=t["inherits"] or self.tr_key("none"),
         )
         line2 = self.tr_key("detail_line2", kind=kind, path=t["path"])
-        self.info.setText(f"{line1}\n{line2}{comment_block}")
-        self.preview.load_theme(Path(t["path"]), self.size.value())
+        QMessageBox.information(self, t["name"], f"{line1}\n{line2}{comment_block}")
+
+    def _show_how_it_works_dialog(self) -> None:
+        QMessageBox.information(
+            self,
+            self.tr_key("how_it_works_btn"),
+            "• Applies Xcursor themes natively via gsettings (org.gnome.desktop.interface) for GNOME Shell Wayland/X11, and synchronizes GTK 3/4, ~/.icons/default, and ~/.Xresources.\n\n"
+            "• Non-repeating Shuffle Bag rotation cycles cleanly through every checked cursor pack before repeating.\n\n"
+            "• Supports CLI flags --random, --apply <id>, --size <px>, --status, and --background with single-instance IPC.",
+        )
 
     def open_selected_folder(self) -> None:
         t = self.selected()
@@ -1356,7 +1586,6 @@ class MainWindow(QMainWindow):
             subprocess.Popen(["xdg-open", t["path"]])
 
     def _update_list_active_labels(self) -> None:
-        active_label = self.tr_key("tag_active")
         self._populating_list = True
         for i in range(self.list.count()):
             it = self.list.item(i)
@@ -1364,9 +1593,7 @@ class MainWindow(QMainWindow):
             t = next((x for x in self.themes if x["id"] == tid), None)
             if not t:
                 continue
-            tag = "USER" if t["user"] else "SYS"
-            active_tag = f"  • {active_label}" if tid == self.current_id else ""
-            it.setText(f"{t['name']}  ({t['id']})  [{tag}]{active_tag}")
+            it.setText(self._format_theme_label(t))
         self._populating_list = False
 
     def _apply_by_id(self, theme_id: str, show_dialog: bool = False) -> None:
