@@ -514,28 +514,6 @@ class ThemeItemDelegate(QStyledItemDelegate):
             self.CHECKBOX_SIZE,
         )
 
-    def editorEvent(self, event, model, option: QStyleOptionViewItem, index) -> bool:
-        if event.type() not in (
-            QEvent.Type.MouseButtonPress,
-            QEvent.Type.MouseButtonRelease,
-        ):
-            return super().editorEvent(event, model, option, index)
-
-        if event.button() != Qt.MouseButton.LeftButton:
-            return super().editorEvent(event, model, option, index)
-
-        row_rect = option.rect.adjusted(2, 2, -2, -2)
-        cb_rect = self._checkbox_rect(row_rect).adjusted(-4, -4, 4, 4)
-        pos = event.position().toPoint()
-        if not cb_rect.contains(pos):
-            return super().editorEvent(event, model, option, index)
-
-        if event.type() == QEvent.Type.MouseButtonRelease:
-            current = index.data(Qt.ItemDataRole.CheckStateRole)
-            checked = Qt.CheckState.Checked if current != Qt.CheckState.Checked else Qt.CheckState.Unchecked
-            model.setData(index, checked, Qt.ItemDataRole.CheckStateRole)
-        return True
-
     def paint(self, painter: QPainter, option: QStyleOptionViewItem, index) -> None:
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -630,6 +608,41 @@ class ThemeItemDelegate(QStyledItemDelegate):
         painter.drawText(QRect(text_left, rect.top() + 27, text_width, 17), Qt.AlignmentFlag.AlignVCenter, elided_sub)
 
         painter.restore()
+
+
+class ThemeLibraryList(QListWidget):
+    """Library list with one explicit checkbox hit-area and toggle path."""
+
+    def _checkbox_item_at(self, pos: QPoint) -> QListWidgetItem | None:
+        item = self.itemAt(pos)
+        if item is None:
+            return None
+        row_rect = self.visualItemRect(item).adjusted(2, 2, -2, -2)
+        cb_rect = ThemeItemDelegate._checkbox_rect(self.itemDelegate(), row_rect).adjusted(-4, -4, 4, 4)
+        return item if cb_rect.contains(pos) else None
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            item = self._checkbox_item_at(event.position().toPoint())
+            if item is not None:
+                self.setCurrentItem(item)
+                event.accept()
+                return
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            item = self._checkbox_item_at(event.position().toPoint())
+            if item is not None:
+                checked = (
+                    Qt.CheckState.Unchecked
+                    if item.checkState() == Qt.CheckState.Checked
+                    else Qt.CheckState.Checked
+                )
+                item.setCheckState(checked)
+                event.accept()
+                return
+        super().mouseReleaseEvent(event)
 
 
 class CheckerboardCanvas(QLabel):
@@ -1294,7 +1307,7 @@ class MainWindow(QMainWindow):
         filter_row.addWidget(self.source_filter, 2)
         left.addLayout(filter_row)
 
-        self.list = QListWidget()
+        self.list = ThemeLibraryList()
         self.list.setItemDelegate(ThemeItemDelegate(self.list))
         self.list.setIconSize(QSize(26, 26))
         self.list.setSpacing(2)

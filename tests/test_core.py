@@ -37,7 +37,12 @@ from cursorpack_manager.randomizer import (
     load_settings_file,
     save_settings_file,
 )
-from cursorpack_manager.ui import CursorPreviewWidget, MainWindow, ThemeItemDelegate
+from cursorpack_manager.ui import (
+    CursorPreviewWidget,
+    MainWindow,
+    ThemeItemDelegate,
+    ThemeLibraryList,
+)
 from cursorpack_manager.xcursor import (
     get_system_theme_dirs,
     load_theme_info,
@@ -63,7 +68,7 @@ class TestCursorPackManager(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def test_library_checkbox_toggles_with_custom_delegate(self) -> None:
-        library = QListWidget()
+        library = ThemeLibraryList()
         library.setItemDelegate(ThemeItemDelegate(library))
         library.resize(300, 80)
         item = QListWidgetItem("Demo")
@@ -437,6 +442,27 @@ class TestCursorPackManager(unittest.TestCase):
             settings["active_theme"] = choice["id"]
             settings["shuffle_bag"] = bag
         self.assertEqual(len(set(seen)), 4)
+
+    def test_selected_random_pool_never_fallback_to_unchecked_pack(self) -> None:
+        themes = [
+            {"id": "checked", "user": True},
+            {"id": "unchecked", "user": True},
+        ]
+        settings = {
+            "random_pool_mode": "selected",
+            "random_included": ["checked"],
+            "active_theme": "",
+            "shuffle_bag": [],
+        }
+
+        choice, bag = compute_next_random(themes, settings)
+        self.assertEqual(choice["id"], "checked")
+        self.assertEqual(bag, [])
+
+        settings["random_included"] = []
+        choice, bag = compute_next_random(themes, settings)
+        self.assertIsNone(choice)
+        self.assertEqual(bag, [])
 
     def test_atomic_settings_roundtrip(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -78,12 +78,13 @@ def compute_next_random(themes: list[dict], settings: dict) -> tuple[dict | None
 
     if mode == "selected":
         pool = [t for t in themes if t["id"] in included_set]
-        if not pool:
-            pool = [t for t in themes if t["user"]] or themes
     elif mode == "user_only":
         pool = [t for t in themes if t["user"]] or themes
     else:
         pool = themes
+
+    if not pool:
+        return None, []
 
     pool_ids = [t["id"] for t in pool]
     pool_id_set = set(pool_ids)
