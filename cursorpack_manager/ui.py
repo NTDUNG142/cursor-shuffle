@@ -48,7 +48,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import APP_ID, APP_NAME, APP_VERSION
-from .archive_safe import export_theme_zip, extract_themes_safely
+from .archive_safe import export_theme_zip, extract_themes_safely, validate_internal_symlinks
 from .i18n import Translator
 from .platform_backend import (
     IPC_SERVER_NAME,
@@ -79,17 +79,6 @@ from .xcursor import (
     resolve_theme_inheritance_chain,
     scan_themes,
 )
-
-PREVIEW_ROLE_SPECS = [
-    (("left_ptr", "default", "arrow"), "role_arrow"),
-    (("hand2", "pointer", "hand1"), "role_link"),
-    (("xterm", "text", "ibeam"), "role_text"),
-    (("left_ptr_watch", "watch", "wait", "progress"), "role_wait"),
-    (("crosshair", "cross", "tcross"), "role_crosshair"),
-    (("fleur", "move", "all-scroll"), "role_move"),
-    (("sb_h_double_arrow", "size_hor", "ew-resize"), "role_resize"),
-    (("not-allowed", "crossed_circle", "no-drop"), "role_forbidden"),
-]
 
 OBSIDIAN_STYLESHEET = """
 QMainWindow, QWidget {
@@ -387,21 +376,17 @@ class CursorPreviewWidget(QGroupBox):
         top_bar.addWidget(self.bg_toggle)
         outer.addLayout(top_bar)
 
-        grid = QGridLayout()
-        grid.setSpacing(8)
-        for idx, (_aliases, label_key) in enumerate(PREVIEW_ROLE_SPECS):
-            cell = QVBoxLayout()
-            cell.setSpacing(3)
-            cell.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            canvas = CheckerboardCanvas(56)
-            lbl = QLabel(i18n.tr(label_key))
-            lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            lbl.setStyleSheet("font-size: 11px; color: #94a3b8; font-weight: 400;")
-            cell.addWidget(canvas, alignment=Qt.AlignmentFlag.AlignCenter)
-            cell.addWidget(lbl)
-            grid.addLayout(cell, idx // 4, idx % 4)
-            self._tiles.append((canvas, lbl))
-        outer.addLayout(grid)
+        self._preview_content = QWidget()
+        self._preview_grid = QGridLayout(self._preview_content)
+        self._preview_grid.setSpacing(8)
+        self._preview_scroll = QScrollArea()
+        self._preview_scroll.setWidgetResizable(True)
+        self._preview_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self._preview_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._preview_scroll.setMinimumHeight(150)
+        self._preview_scroll.setMaximumHeight(250)
+        self._preview_scroll.setWidget(self._preview_content)
+        outer.addWidget(self._preview_scroll)
 
         self._anim_timer = QTimer(self)
         self._anim_timer.timeout.connect(self._advance_animation)
@@ -418,76 +403,64 @@ class CursorPreviewWidget(QGroupBox):
     def clear_preview(self) -> None:
         self._anim_timer.stop()
         self._animations.clear()
-        for (canvas, lbl), (_aliases, label_key) in zip(self._tiles, PREVIEW_ROLE_SPECS):
-            canvas.set_cursor_frame(None)
-            canvas.setToolTip("")
-            lbl.setText(self.i18n.tr(label_key))
+        while self._preview_grid.count():
+            item = self._preview_grid.takeAt(0)
+            tile = item.widget()
+            if tile is not None:
+                tile.deleteLater()
+        self._tiles.clear()
 
     def load_theme(self, theme_path: Path, preferred_size: int = 32) -> None:
         self._current_theme_path = theme_path
         self._current_size = preferred_size
-        self._anim_timer.stop()
-        self._animations.clear()
+        self.clear_preview()
         self._frame_idx = 0
 
         cursors_dir = theme_path / "cursors"
         if not cursors_dir.is_dir():
-            self.clear_preview()
             return
 
         chain = resolve_theme_inheritance_chain(theme_path) if self._inherit_enabled else [theme_path]
-        used_files: set[str] = set()
-        resolved_slots: list[tuple[Path | None, str, str]] = []
-
-        for aliases, label_key in PREVIEW_ROLE_SPECS:
-            display_name = self.i18n.tr(label_key)
-            matched: Path | None = None
-            source_theme = ""
-            for dir_idx, tdir in enumerate(chain):
-                cdir = tdir / "cursors"
-                if not cdir.is_dir():
-                    continue
-                for alias in aliases:
-                    candidate = cdir / alias
-                    if candidate.is_file():
-                        matched = candidate
-                        source_theme = "" if dir_idx == 0 else tdir.name
-                        if dir_idx == 0:
-                            used_files.add(alias)
-                        break
-                if matched is not None:
-                    break
-            resolved_slots.append((matched, display_name, source_theme))
-
-        extra_files = sorted(
-            [p for p in cursors_dir.iterdir() if p.is_file() and p.name not in used_files],
-            key=lambda p: p.name,
-        )
-        extra_iter = iter(extra_files)
-        for i, (matched, _display_name, _src) in enumerate(resolved_slots):
-            if matched is None:
-                nxt = next(extra_iter, None)
-                if nxt is not None:
-                    resolved_slots[i] = (nxt, nxt.name[:11], "")
+        cursor_files: dict[str, tuple[Path, str]] = {}
+        for dir_idx, theme_dir in enumerate(chain):
+            cursor_dir = theme_dir / "cursors"
+            if not cursor_dir.is_dir():
+                continue
+            try:
+                entries = sorted(cursor_dir.iterdir(), key=lambda path: path.name)
+            except OSError:
+                continue
+            for path in entries:
+                if path.is_file():
+                    cursor_files.setdefault(path.name, (path, "" if dir_idx == 0 else theme_dir.name))
 
         min_delay = 120
         has_animation = False
-        for idx, ((canvas, lbl), (cpath, title, inherited_from)) in enumerate(
-            zip(self._tiles, resolved_slots)
-        ):
-            lbl.setText(title)
-            if cpath is None:
-                canvas.set_cursor_frame(None)
-                canvas.setToolTip("")
-                continue
+        for idx, (name, (cpath, inherited_from)) in enumerate(sorted(cursor_files.items())):
+            tile = QWidget()
+            cell = QVBoxLayout(tile)
+            cell.setContentsMargins(2, 2, 2, 2)
+            cell.setSpacing(3)
+            cell.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            canvas = CheckerboardCanvas(56)
+            canvas.set_light_background(self.bg_toggle.isChecked())
+            lbl = QLabel(name)
+            lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lbl.setWordWrap(True)
+            lbl.setStyleSheet("font-size: 11px; color: #94a3b8; font-weight: 400;")
+            cell.addWidget(canvas, alignment=Qt.AlignmentFlag.AlignCenter)
+            cell.addWidget(lbl)
+            self._preview_grid.addWidget(tile, idx // 4, idx % 4)
+            self._tiles.append((canvas, lbl))
+
             frames = parse_xcursor(cpath, preferred_size)
             if not frames:
                 canvas.set_cursor_frame(None)
-                canvas.setToolTip("")
+                canvas.setToolTip(f"{name} (unsupported or invalid Xcursor file)")
                 continue
             pix, xhot, yhot, delay = frames[0]
             canvas.set_cursor_frame(pix, xhot, yhot)
-            tip = f"{cpath.name} ({pix.width()}x{pix.height()}px)"
+            tip = f"{name} ({pix.width()}x{pix.height()}px)"
             if inherited_from:
                 tip += f" [Inherits: {inherited_from}]"
             canvas.setToolTip(tip)
@@ -638,7 +611,6 @@ class MainWindow(QMainWindow):
         body_layout = QVBoxLayout(body_wrap)
         body_layout.setContentsMargins(12, 10, 12, 10)
         self.tabs = QTabWidget()
-        self.tabs.currentChanged.connect(lambda _: self._sync_system_toggles())
         body_layout.addWidget(self.tabs)
         root_vbox.addWidget(body_wrap, 1)
 
@@ -982,6 +954,7 @@ class MainWindow(QMainWindow):
         self.status_active_lbl = QLabel()
         self.statusBar().addPermanentWidget(self.status_active_lbl)
         self._update_status_indicator()
+        self.tabs.currentChanged.connect(lambda _: self._sync_system_toggles())
 
     # --- 2-Way System Toggle Sync & Handlers ---
     def _sync_system_toggles(self) -> None:
@@ -1506,6 +1479,7 @@ class MainWindow(QMainWindow):
         installed: list[str] = []
         included = list(self.settings.get("random_included", []))
         for src in candidates:
+            validate_internal_symlinks(src)
             dest_name = src.name
             dest = USER_THEMES / dest_name
             if dest.exists():
@@ -1588,7 +1562,7 @@ class MainWindow(QMainWindow):
                     APP_NAME,
                     f"Installed {len(installed)} theme(s) to {USER_THEMES}:\n• " + "\n• ".join(installed),
                 )
-        except OSError as e:
+        except (OSError, ValueError) as e:
             QMessageBox.critical(self, APP_NAME, str(e))
 
     def rename_pack(self) -> None:

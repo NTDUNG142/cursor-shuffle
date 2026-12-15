@@ -10,6 +10,8 @@ from pathlib import Path
 
 def validate_internal_symlinks(theme_dir: Path) -> None:
     """Ensure every symlink inside theme_dir resolves strictly inside theme_dir."""
+    if theme_dir.is_symlink():
+        raise ValueError("Thư mục theme không được là symlink.")
     root_resolved = theme_dir.resolve()
     for dirpath, dirnames, filenames in os.walk(theme_dir, followlinks=False):
         base = Path(dirpath)
@@ -42,15 +44,18 @@ def extract_themes_safely(archive_path: Path, staging_dir: Path) -> list[Path]:
             z.extractall(staging_dir)
     elif tarfile.is_tarfile(archive_path):
         with tarfile.open(archive_path) as tar:
-            for m in tar.getmembers():
+            members = tar.getmembers()
+            for m in members:
                 dest = (staging_dir / m.name).resolve()
                 if not dest.is_relative_to(staging_resolved):
                     raise ValueError("Archive chứa đường dẫn không an toàn (Path Traversal).")
                 if m.ischr() or m.isblk() or m.isfifo():
                     raise ValueError("Archive chứa tệp thiết bị không hợp lệ.")
-            try:
+            if getattr(tarfile, "data_filter", None) is not None:
                 tar.extractall(staging_dir, filter="data")
-            except TypeError:
+            elif any(m.issym() or m.islnk() for m in members):
+                raise ValueError("Runtime Python không hỗ trợ giải nén TAR chứa liên kết một cách an toàn.")
+            else:
                 tar.extractall(staging_dir)
     else:
         raise ValueError("Định dạng archive không được hỗ trợ.")
@@ -69,7 +74,16 @@ def extract_themes_safely(archive_path: Path, staging_dir: Path) -> list[Path]:
 
 
 def export_theme_zip(theme_dir: Path, dest_zip: Path) -> None:
+    if theme_dir.is_symlink():
+        raise ValueError("Không thể export theme qua symlink.")
+
+    files: list[Path] = []
+    for entry in theme_dir.rglob("*"):
+        if entry.is_symlink():
+            raise ValueError(f"Không thể export theme có symlink: {entry.name}")
+        if entry.is_file():
+            files.append(entry)
+
     with zipfile.ZipFile(dest_zip, "w", zipfile.ZIP_DEFLATED) as z:
-        for f in theme_dir.rglob("*"):
-            if f.is_file():
-                z.write(f, f.relative_to(theme_dir.parent))
+        for file in files:
+            z.write(file, file.relative_to(theme_dir.parent))

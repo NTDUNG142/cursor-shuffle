@@ -15,7 +15,7 @@ finish-args:
   - --filesystem=xdg-data/icons:create
   - --filesystem=xdg-config/gtk-3.0:create
   - --filesystem=xdg-config/gtk-4.0:create
-  - --filesystem=/usr/share/icons:ro
+  - --filesystem=host-os:ro
   - --filesystem=xdg-run/dconf
   - --filesystem=~/.config/dconf:rw
   - --talk-name=ca.desrt.dconf
