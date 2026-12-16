@@ -14,7 +14,7 @@ if python3 -c "import PySide6.QtWidgets" >/dev/null 2>&1; then
 fi
 
 # 3. Chưa có -> tự tạo .venv và cài dependencies từ requirements.txt
-echo "[CursorPack Manager] First run: setting up local environment and installing dependencies..."
+echo "[Cursor Shuffle] First run: setting up local environment and installing dependencies..."
 
 if [ ! -d ".venv" ]; then
     if ! python3 -m venv .venv; then
@@ -29,7 +29,7 @@ fi
 if [ -f "requirements.txt" ]; then
     .venv/bin/python -m pip install -r requirements.txt
 else
-    .venv/bin/python -m pip install PySide6
+    .venv/bin/python -m pip install PySide6-Essentials
 fi
 
 exec .venv/bin/python main.py "$@"

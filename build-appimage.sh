@@ -1,14 +1,26 @@
 #!/usr/bin/env bash
+# Build Cursor_Shuffle-<version>-<arch>.AppImage
+#
+# Pipeline: PyInstaller (slim spec, stripped) -> pruned AppDir -> appimagetool
+# with the static FUSE 3 type2-runtime, so the AppImage runs on modern
+# distros that ship only FUSE 3 (no libfuse2). Compression defaults to zstd:
+# the static FUSE 3 runtime (squashfuse) cannot mount xz payloads, and the
+# current appimagetool bundles an mksquashfs with zstd support only. Override
+# with APPIMAGE_COMP=xz only if you supply a runtime/mksquashfs that supports
+# it — a default xz image would fail to start on FUSE3-only systems.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 cd "$ROOT"
 
-APP_ID="io.github.tx207.cursor-manager"
-APP_NAME="Cursor_Manager"
-VERSION="$(.venv/bin/python -c 'from cursorpack_manager import APP_VERSION; print(APP_VERSION)' 2>/dev/null || printf '1.0.0')"
+APP_ID="io.github.tx207.cursor-shuffle"
+APP_NAME="Cursor_Shuffle"
+VERSION="$(.venv/bin/python -c 'from cursor_shuffle import APP_VERSION; print(APP_VERSION)' 2>/dev/null || printf '1.0.0')"
 ARCH="$(uname -m)"
-DIST_DIR="$ROOT/dist/cursor-manager"
+case "$ARCH" in
+    amd64) ARCH="x86_64" ;;
+esac
+DIST_DIR="$ROOT/dist/cursor-shuffle"
 APPDIR="$ROOT/AppDir"
 OUTPUT="$ROOT/${APP_NAME}-${VERSION}-${ARCH}.AppImage"
 
@@ -17,16 +29,20 @@ if [ ! -x "$ROOT/.venv/bin/python" ]; then
     exit 1
 fi
 
-"$ROOT/.venv/bin/python" -c "import PySide6; import PyInstaller" >/dev/null
+"$ROOT/.venv/bin/python" -c "import PySide6" >/dev/null
+"$ROOT/.venv/bin/python" -c "import PyInstaller" >/dev/null || {
+    echo "Error: PyInstaller not found in .venv. Install with: pip install pyinstaller" >&2
+    exit 1
+}
 
 rm -rf "$ROOT/dist" "$ROOT/build" "$APPDIR"
 "$ROOT/.venv/bin/python" -m PyInstaller \
     --noconfirm \
     --clean \
-    "$ROOT/cursor-manager.spec"
+    "$ROOT/cursor-shuffle.spec"
 
-if [ ! -x "$DIST_DIR/cursor-manager" ]; then
-    echo "Error: PyInstaller did not create the cursor-manager executable." >&2
+if [ ! -x "$DIST_DIR/cursor-shuffle" ]; then
+    echo "Error: PyInstaller did not create the cursor-shuffle executable." >&2
     exit 1
 fi
 
@@ -48,6 +64,50 @@ cp "$ROOT/data/icons/hicolor/scalable/apps/$APP_ID.svg" \
 cp "$ROOT/data/$APP_ID.metainfo.xml" \
     "$APPDIR/usr/share/metainfo/$APP_ID.metainfo.xml"
 
+# ---------------------------------------------------------------------------
+# Slim the AppDir: drop everything the app does not use at runtime.
+# (The spec already excludes the big Qt modules; this is the belt-and-braces
+# pass over whatever PyInstaller's Qt hooks still collected.)
+# ---------------------------------------------------------------------------
+echo "==> Pruning unused files from AppDir…"
+find "$APPDIR" -type d -name __pycache__ -prune -exec rm -rf {} + 2>/dev/null || true
+find "$APPDIR" -type f \( -name '*.pyc' -o -name '*.pyo' -o -name '*.pyi' \) -delete 2>/dev/null || true
+find "$APPDIR" -type f \( -name '*.h' -o -name '*.hpp' \) -delete 2>/dev/null || true
+find "$APPDIR" -type d \( -name tests -o -name test -o -name include -o -name doc -o -name docs \) -exec rm -rf {} + 2>/dev/null || true
+
+QT_DIR="$APPDIR/usr/bin/_internal/PySide6/Qt"
+if [ -d "$QT_DIR" ]; then
+    # Qt translations: Cursor Shuffle ships its own vi/en strings; Qt's
+    # built-in dialogs fall back to English without these files.
+    find "$QT_DIR" -name '*.qm' -delete 2>/dev/null || true
+    rm -rf "$QT_DIR/qml" "$APPDIR/usr/bin/_internal/PySide6/Qt/qml" 2>/dev/null || true
+    # Unused plugin categories (keep: platforms, imageformats, iconengines,
+    # style, tls, generic, platforminputcontexts, xcbglintegrations).
+    for plugin_dir in sqldrivers mediaservice multimedia position sensors \
+                      printsupport webview networkinformation; do
+        rm -rf "$QT_DIR/plugins/$plugin_dir" 2>/dev/null || true
+    done
+    rm -f "$APPDIR/usr/bin/_internal"/libQt6WebEngine* \
+          "$APPDIR/usr/bin/_internal"/libQt6Quick* \
+          "$APPDIR/usr/bin/_internal"/libQt6Qml* \
+          "$APPDIR/usr/bin/_internal"/libQt6Sql* \
+          "$APPDIR/usr/bin/_internal"/libQt6Multimedia* \
+          "$APPDIR/usr/bin/_internal"/libQt6Bluetooth* \
+          "$APPDIR/usr/bin/_internal"/libQt63D* \
+          "$APPDIR/usr/bin/_internal"/libQt6Pdf* \
+          "$APPDIR/usr/bin/_internal"/libQt6Charts* \
+          "$APPDIR/usr/bin/_internal"/libQt6DataVisualization* 2>/dev/null || true
+    rm -rf "$APPDIR/usr/bin/_internal/PySide6/QtWebEngineProcess.app" 2>/dev/null || true
+fi
+
+echo "==> Stripping binaries…"
+find "$APPDIR/usr/bin" -type f -name '*.so*' -exec strip --strip-unneeded {} + 2>/dev/null || true
+strip --strip-unneeded "$APPDIR/usr/bin/cursor-shuffle" 2>/dev/null || true
+
+# ---------------------------------------------------------------------------
+# AppRun: first launch installs a .desktop entry pointing at the AppImage so
+# Cursor Shuffle shows up in the GNOME App Grid (XDG_DATA_HOME/applications).
+# ---------------------------------------------------------------------------
 cat > "$APPDIR/AppRun" <<'EOF'
 #!/usr/bin/env bash
 set -e
@@ -56,7 +116,7 @@ HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 export APPDIR="$HERE"
 export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-xcb}"
 
-APP_ID="io.github.tx207.cursor-manager"
+APP_ID="io.github.tx207.cursor-shuffle"
 APPIMAGE_PATH="${APPIMAGE:-}"
 if [ -n "$APPIMAGE_PATH" ] && [ -f "$APPIMAGE_PATH" ] && [ -x "$APPIMAGE_PATH" ]; then
     DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
@@ -68,7 +128,7 @@ if [ -n "$APPIMAGE_PATH" ] && [ -f "$APPIMAGE_PATH" ] && [ -x "$APPIMAGE_PATH" ]
         -e 's/\\/\\\\/g' \
         -e 's/"/\\"/g' \
         -e 's/`/\\`/g' \
-        -e 's/\$/\\$/g')"
+        -e 's/\$/\\\$/g')"
 
     if mkdir -p "$APPLICATIONS_DIR" "$ICONS_DIR" &&
         cp "$HERE/usr/share/icons/hicolor/scalable/apps/$APP_ID.svg" "$ICON_FILE"; then
@@ -76,13 +136,13 @@ if [ -n "$APPIMAGE_PATH" ] && [ -f "$APPIMAGE_PATH" ] && [ -x "$APPIMAGE_PATH" ]
         if cat > "$DESKTOP_TMP" <<DESKTOP
 [Desktop Entry]
 Type=Application
-Name=Cursor Manager
-Comment=Manage, preview, and rotate Xcursor themes on GNOME & Linux
+Name=Cursor Shuffle
+Comment=Shuffle Xcursor themes on GNOME — import Windows cursors natively
 Exec="$ESCAPED_APPIMAGE" %U
 Icon=$ICON_FILE
 Terminal=false
 Categories=Settings;DesktopSettings;
-Keywords=cursor;mouse;pointer;xcursor;theme;gnome;
+Keywords=cursor;mouse;pointer;xcursor;theme;gnome;shuffle;
 StartupNotify=true
 DESKTOP
         then
@@ -93,32 +153,91 @@ DESKTOP
             fi
         else
             rm -f "$DESKTOP_TMP"
-            echo "Warning: failed to create Cursor Manager desktop entry." >&2
+            echo "Warning: failed to create Cursor Shuffle desktop entry." >&2
         fi
     else
-        echo "Warning: failed to install Cursor Manager desktop icon." >&2
+        echo "Warning: failed to install Cursor Shuffle desktop icon." >&2
     fi
 fi
 
-exec "$HERE/usr/bin/cursor-manager" "$@"
+exec "$HERE/usr/bin/cursor-shuffle" "$@"
 EOF
-chmod 755 "$APPDIR/AppRun" "$APPDIR/usr/bin/cursor-manager"
+chmod 755 "$APPDIR/AppRun" "$APPDIR/usr/bin/cursor-shuffle"
 
-if command -v appimagetool >/dev/null 2>&1; then
-    APPIMAGETOOL="$(command -v appimagetool)"
-elif [ -x "$ROOT/tools/appimagetool-x86_64.AppImage" ]; then
-    APPIMAGETOOL="$ROOT/tools/appimagetool-x86_64.AppImage"
-elif [ -x "$ROOT/tools/appimagetool" ]; then
-    APPIMAGETOOL="$ROOT/tools/appimagetool"
-else
-    echo "Error: appimagetool not found." >&2
-    echo "Put it at $ROOT/tools/appimagetool or install it on PATH." >&2
+# ---------------------------------------------------------------------------
+# appimagetool: prefer an explicit $APPIMAGETOOL, then tools/, then PATH.
+# The current AppImage/appimagetool embeds/downloads the static FUSE 3
+# type2-runtime; pin an explicit runtime file with --runtime-file when one
+# is available locally (tools/runtime-<arch> or $APPIMAGETOOL_RUNTIME_FILE).
+# ---------------------------------------------------------------------------
+resolve_appimagetool() {
+    if [ -n "${APPIMAGETOOL:-}" ] && [ -x "${APPIMAGETOOL}" ]; then
+        printf '%s' "$APPIMAGETOOL"; return 0
+    fi
+    for candidate in \
+        "$ROOT/tools/appimagetool-$ARCH.AppImage" \
+        "$ROOT/tools/appimagetool-x86_64.AppImage" \
+        "$ROOT/tools/appimagetool"; do
+        if [ -x "$candidate" ]; then
+            printf '%s' "$candidate"; return 0
+        fi
+    done
+    if command -v appimagetool >/dev/null 2>&1; then
+        command -v appimagetool; return 0
+    fi
+    # Last resort: download the current appimagetool (FUSE 3 capable).
+    local dest="$ROOT/tools/appimagetool-$ARCH.AppImage"
+    mkdir -p "$ROOT/tools"
+    echo "==> appimagetool not found; downloading to $dest …" >&2
+    if command -v wget >/dev/null 2>&1; then
+        wget -q "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-$ARCH.AppImage" -O "$dest" && chmod +x "$dest" && printf '%s' "$dest" && return 0
+    elif command -v curl >/dev/null 2>&1; then
+        curl -fsSL "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-$ARCH.AppImage" -o "$dest" && chmod +x "$dest" && printf '%s' "$dest" && return 0
+    fi
+    return 1
+}
+
+APPIMAGETOOL_BIN="$(resolve_appimagetool)" || {
+    echo "Error: appimagetool not found and download failed." >&2
+    echo "Download it from https://github.com/AppImage/appimagetool/releases" >&2
+    echo "and place it at $ROOT/tools/appimagetool-$ARCH.AppImage" >&2
     exit 1
+}
+echo "==> Using appimagetool: $APPIMAGETOOL_BIN"
+
+# appimagetool is itself an AppImage; allow it to run without FUSE (CI).
+export APPIMAGE_EXTRACT_AND_RUN="${APPIMAGE_EXTRACT_AND_RUN:-1}"
+
+APPIMAGETOOL_ARGS=()
+if "$APPIMAGETOOL_BIN" --help 2>&1 | grep -q -- '--runtime-file'; then
+    RUNTIME_FILE="${APPIMAGETOOL_RUNTIME_FILE:-${APPIMAGE_RUNTIME_FILE:-}}"
+    if [ -z "$RUNTIME_FILE" ] && [ -f "$ROOT/tools/runtime-$ARCH" ]; then
+        RUNTIME_FILE="$ROOT/tools/runtime-$ARCH"
+    fi
+    if [ -n "$RUNTIME_FILE" ] && [ -f "$RUNTIME_FILE" ]; then
+        echo "==> Using explicit FUSE 3 runtime: $RUNTIME_FILE"
+        APPIMAGETOOL_ARGS+=("--runtime-file" "$RUNTIME_FILE")
+    else
+        echo "==> No explicit runtime file; appimagetool will embed the current static FUSE 3 type2-runtime."
+    fi
+fi
+
+APPIMAGE_COMP="${APPIMAGE_COMP:-zstd}"
+if "$APPIMAGETOOL_BIN" --help 2>&1 | grep -q -- '--comp'; then
+    echo "==> Squashfs compression: $APPIMAGE_COMP"
+    APPIMAGETOOL_ARGS+=("--comp" "$APPIMAGE_COMP")
 fi
 
 rm -f "$OUTPUT"
-ARCH="$ARCH" "$APPIMAGETOOL" "$APPDIR" "$OUTPUT"
+ARCH="$ARCH" "$APPIMAGETOOL_BIN" "${APPIMAGETOOL_ARGS[@]}" "$APPDIR" "$OUTPUT"
 chmod 755 "$OUTPUT"
+
+# Guard: the legacy runtime is trivially recognisable by this string. If it
+# shows up, the image will still demand libfuse2 on FUSE3-only distros.
+if grep -a -q 'libfuse\.so\.2' "$OUTPUT" 2>/dev/null; then
+    echo "Warning: embedded runtime still references libfuse.so.2 (FUSE 2)." >&2
+    echo "Update appimagetool / pass --runtime-file with the static FUSE 3 type2-runtime." >&2
+fi
 
 echo "Built: $OUTPUT"
 ls -lh "$OUTPUT"

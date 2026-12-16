@@ -3,9 +3,9 @@ requires = ["setuptools>=68.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "cursor-manager"
+name = "cursor-shuffle"
 version = "1.0.0"
-description = "Manage, preview, and rotate Xcursor themes on Linux desktops with first-class GNOME and Flatpak support"
+description = "Shuffle, preview, and import Xcursor themes on Linux (GNOME Wayland/X11) — including native Windows .cur/.ani import"
 readme = "README.md"
 license = {text = "GPL-3.0-only"}
 requires-python = ">=3.10"
@@ -13,11 +13,11 @@ authors = [
     {name = "tx207"}
 ]
 dependencies = [
-    "PySide6>=6.6"
+    "PySide6-Essentials>=6.6"
 ]
 
 [project.gui-scripts]
-cursor-manager = "cursorpack_manager.app:main"
+cursor-shuffle = "cursor_shuffle.app:main"
 
 [tool.setuptools.packages.find]
-include = ["cursorpack_manager*"]
+include = ["cursor_shuffle*"]

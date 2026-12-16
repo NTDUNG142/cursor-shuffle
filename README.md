@@ -1,430 +1,245 @@
-# Cursor Manager
+<div align="center">
 
-Manage, customize, and preview animated Xcursor themes optimized for **GNOME Linux** and **Flatpak**.
+# Cursor Shuffle
 
-## Features
+**Manage, preview and *shuffle* Xcursor themes on Linux — with native Windows cursor (.cur/.ani) import built right into the app.**
 
-- **Live Animated Preview:** Preview multi-frame animated cursors (`.Xcur`) over light or dark checkered backgrounds, with full support for parent theme inheritance (`Inherits=`).
-- **Non-Destructive Per-Cursor Customization:** Search and swap individual cursor roles using filterable combo boxes while browsing the full scrollable cursor grid. Reset a single role with **Default** or revert everything with **Restore Original**—your original theme files are never modified.
-- **Anti-Repeat Theme Rotation:** Uses a **Shuffle Bag** algorithm to cycle randomly through all selected cursor packs before repeating any pack.
-- **Seamless GNOME Integration:**
-  - Autostarts in the background on login (`--background` via XDG Autostart / Background Portal).
-  - Toggles global rotation shortcuts directly in GNOME Settings (`custom-keybindings`).
-  - Grants or revokes `~/.icons` and GTK cursor config access for other Flatpak apps (`flatpak override --user`).
-  - Applies cursor size changes live as soon as you release the slider.
-- **Flatpak & GNOME Shell Ready:**
-  - Automatically detects Flatpak sandboxes (`/.flatpak-info`), scans available cursor theme directories, updates settings through host `dconf`, and validates symlinks during archive extraction.
-  - Automatically generates scalable SVG/metadata in user data when applying classic Xcursor themes so GNOME Shell renders them properly without touching original files.
+[![Release](https://img.shields.io/github/v/release/tx207/cursor-shuffle?style=flat-square&color=3584e4)](https://github.com/tx207/cursor-shuffle/releases)
+[![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue?style=flat-square)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
+[![Platform](https://img.shields.io/badge/platform-Linux%20(GNOME%20Wayland%20%2F%20X11)-brightgreen?style=flat-square&logo=linux)](https://github.com/tx207/cursor-shuffle)
+[![PySide6](https://img.shields.io/badge/PySide6-Qt6-41CD52?style=flat-square&logo=qt&logoColor=white)](https://doc.qt.io/qtforpython-6/)
 
----
+![Cursor Shuffle main window](assets/screenshot-main.png)
 
-## Installation
+*Main window — theme library, live cursor previews and the main actions.*
 
-### Recommended: Download the AppImage
+</div>
 
-Download the latest `Cursor_Manager-*-x86_64.AppImage` from the
-[GitHub Releases](https://github.com/tx207/cursor-manager/releases/latest)
-page. No Python, Flatpak, or system-wide installation is needed.
+## BLZ cursor packs — where to download
 
-On GNOME, right-click the downloaded file, open **Properties → Permissions**,
-enable **Allow executing file as program**, then double-click it. Alternatively,
-make the downloaded AppImage executable from a terminal:
+Cursor Shuffle ships without bundled themes. The packs used most with this app are the cursor sets by **BLZ** — grab them from the official channels below, then use **Import** in the app to add them to your library (Windows `.cur`/`.ani` packs are converted automatically):
 
-```bash
-chmod +x ~/Downloads/Cursor_Manager-*-x86_64.AppImage
-```
+**Official BLZ channels**
 
-Then double-click the downloaded file to launch it.
+- **X (Twitter) — Pixel & Cursor:** [x.com/BLZ_pixel](https://x.com/BLZ_pixel) — BLZ's dedicated side account for pixel art and mouse cursor sets. This is the canonical address to DM for permission and to link credit directly for packs you use.
+- **Pixiv:** [pixiv.net/users/5180178](https://www.pixiv.net/users/5180178) — the `BLZ_部落長` page, a full archive of cursor sets with preview images and the original download links (usually in each post's description or in pinned posts on X).
 
-On first launch, the AppImage creates a desktop launcher and installs its icon
-under `$XDG_DATA_HOME` (normally `~/.local/share`), so you can open Cursor
-Manager from the application menu next time. If you move the AppImage, launch
-it once from its new location to update the launcher.
+**Third-party aggregators (unofficial)**
 
-### Alternative: Run from source
+- [ko-fi.com/blz_404](https://ko-fi.com/blz_404)
+- **VSThemes:** [vsthemes.org/en/user/BLZ/](https://vsthemes.org/en/user/BLZ/) — a community archive that re-uploads BLZ's cursor sets. Use it only to look up which packs exist; credits/links inside Cursor Shuffle should point straight to the original posts on [X](https://x.com/BLZ_pixel) or Pixiv.
 
-For development, clone the repository and run `run.sh`. It creates a virtual
-environment and installs the required packages automatically:
+> On first launch, Cursor Shuffle also shows a short guide box with these links and the import steps — you can reopen it any time via **Import ▸ Download BLZ cursor packs…** or the tray menu.
 
-```bash
-git clone https://github.com/tx207/cursor-manager.git
-cd cursor-manager
-./run.sh
-```
+> **Coming from Cursor Manager 1.x?** This release is **v1.0.0** under the new name **Cursor Shuffle**. Legacy config in `~/.config/cursorpack-manager/` is **auto-migrated** to `~/.config/cursor-shuffle/` on first run — no themes or settings are lost.
+> **No bundled cursor packs** — Cursor Shuffle ships **without any themes or cursor packs included**. You must import BLZ cursor packs (via the links above) or Windows `.cur`/`.ani` packs using the **Import** button. The app converts Windows cursors to Xcursor automatically.
 
----
+## Highlights
 
-## Quick Start
+- **One single random mechanism + 6 selectable trigger situations** — the Shuffle Bag (draw without repetition) is always how the next theme is picked; *you* choose when it fires: on a time interval, after N Shuffle presses, at startup, at fixed times of day, per cursor function, or when the machine is idle. Several situations can be on at once, and the app flags pairs that can conflict.
+- **Pin a fixed cursor per role** — pick one pack for each cursor role (pointer, text, wait, …) to always use that pack's cursor for that role, whatever the current draw picks.
+- **Built-in Windows cursor import** — pick a `.zip` or folder of `.cur`/`.ani` files (with `install.inf` if present); the app converts them to Xcursor, builds all 15 canonical roles with symlink aliases and an `index.theme`, and installs straight into `~/.local/share/icons`.
+- **Previews that look like the real desktop** — cursor images render at the true scaled size in their tile, hovering a preview tile uses that very cursor (hotspot and animation included), with light/dark background toggle and parent-theme inheritance.
+- **Smooth even with huge libraries** — theme scanning, preview frame decoding and Windows conversion all run on background threads with a progress bar; thumbnails/frames are LRU-cached so the UI never freezes.
+- **Deep GNOME & Flatpak integration** — applies via `gsettings` for GNOME Shell (Wayland/X11), syncs GTK 3/4, KDE, XFCE, Hyprland and `~/.Xresources`; background autostart, system-wide GNOME shortcut, autostart entry, system tray.
+- **Instant feedback** — toasts/banners on apply and import success, countdown to the next rotation, clear import/convert status with a Cancel button.
 
-1. **Download a Linux Xcursor theme or convert a Windows pack** (see sections below).
-2. **Import the Xcursor theme in the app**, or place it in `$XDG_DATA_HOME/icons/` (usually `~/.local/share/icons/`) so its structure looks like:
-   ```text
-   $XDG_DATA_HOME/icons/
-   └── Your-Cursor-Theme/
-       ├── index.theme
-       └── cursors/
-   ```
-3. **Open Cursor Manager** and click **Refresh** to load your new packs.
-4. **Select a pack** to preview or customize individual cursor roles, **tick the checkboxes** on the packs you want in your rotation pool, and click **Apply**.
+## One random mechanism — six trigger situations
 
----
+There is exactly **one** random mechanism: the **Shuffle Bag** — every theme in the pool (the themes ticked in the library, or per the *Pool source* option) is used exactly once in random order before the bag is reshuffled, and the active theme is never drawn back-to-back. What you choose instead is **which situation fires it** — open the **Automation** tab and tick any combination. **Every situation can be toggled independently and has its own tunable parameters** (intervals, press counts, clock times, mix ratio, …), all clamped to safe ranges so a bad value can't break anything:
 
-## Where to Find Cursor Packs
+| Situation | How it works | Extra tuning |
+|---|---|---|
+| **Time interval** | Rotates once every N minutes; the countdown shows right on the Automation tab. | *Interval* (minutes); optional reset of the countdown on manual shuffle |
+| **After N Shuffle presses** | Only really rotates after every **N** presses of *Shuffle now* / in-app hotkey / tray / `--random`; progress shows as `x/N`. | *Presses per rotation* (1–100) |
+| **On app startup** | Rotates once shortly after Cursor Shuffle launches. | *Wait after launch* (0–60 seconds) |
+| **At fixed times of day** | Rotates when the clock hits the times you enter. | Comma-separated `HH:MM` list, e.g. `08:00,12:00,18:00` |
+| **Randomise per cursor function** | On every activation, each cursor role (default, link, text, wait, resize directions, …) is drawn **independently** from a different pool theme and merged into a mixed theme. | *Share of roles randomised each time* (10–100%; the rest keep the base theme) and *never reuse the previous mix's source* toggle |
+| **When the machine is idle** | Rotates after N minutes without mouse/keyboard activity (read via `xprintidle`, X11 only). | *Idle after* (minutes) |
 
-### Recommended Creator: BLZ Packs
-**BLZ** creates high-quality, game-inspired animated cursor themes, including:
-- **Wuthering Waves** cursor pack
-- **Honkai: Star Rail** cursor pack
+**Conflicting situation pairs** are flagged right in the UI (with an explanation):
 
-You can find BLZ's collections on [VSThemes](https://www.vsthemes.org/) or [DeviantArt](https://www.deviantart.com/). Import an archive directly only if it already contains a Linux Xcursor theme; convert Windows `.ani` / `.cur` packs using the guide below first. You can also extract a ready-to-use Xcursor theme to `$XDG_DATA_HOME/icons/` (usually `~/.local/share/icons/`).
+- *Per-function random* + *pinned cursors*: pinned roles stay fixed to their chosen pack and skip the per-function draw.
+- *Very short interval* + *tiny press count*: the cursor may change dizzyingly often.
+- *Idle / fixed times* + *time interval*: two independent schedules can fire back-to-back — the app enforces a minimum gap between automatic rotations (default 20 s, adjustable under *Minimum gap*, 0–600 s) to avoid that.
 
-### Free Cursor Pack Repositories
-- **[OpenCursor](https://opencursor.org/)** — Community-curated, ready-to-use Xcursor themes.
-- **[GNOME-Look.org](https://www.gnome-look.org/)** — Browse the **Cursors** section for thousands of Linux themes.
-- **[VSThemes](https://www.vsthemes.org/)** — Desktop themes, icon packs, and animated cursors.
-- **[DeviantArt](https://www.deviantart.com/)** — Search for `"xcursor"` or `"cursor theme"` (if you download a Windows `.ani`/`.cur` pack, see the conversion guide below).
-- **[GitHub](https://github.com/search?q=xcursor+theme&type=repositories)** — Open-source cursor themes and ports.
+> **Note on the “After N Shuffle presses” situation:** Wayland deliberately does **not** let regular apps track system-wide mouse clicks (for security reasons), so Cursor Shuffle counts *shuffle requests* (Shuffle button, hotkey, tray, CLI) instead of clicks across the whole desktop. It is the only approach that behaves consistently on both GNOME Wayland and X11.
 
----
+## Pin a fixed cursor per role
 
-## Converting Windows Cursors (`.ani` / `.cur`) to Linux
+In the **Automation** tab, under *Pin a fixed cursor per role*: choose one pack for each cursor role (all 15 canonical roles) to **always** use that pack's cursor for that role — even when Shuffle draws a different theme, or when randomising per function. Changes take effect and are applied to the desktop immediately; pick *Not pinned* to unpin a role.
 
-Windows cursor packs often contain `.ani` or `.cur` files. Convert these to
-Linux Xcursor format with [`win2xcur`](https://github.com/quantum5/win2xcur).
-Packs that include `install.inf` can use the automated conversion below;
-without it, follow the manual conversion steps. Install `pipx` with your
-distribution's package manager if it is not already available (for example,
-`sudo apt install pipx` on Debian or Ubuntu).
+## Windows cursor import — no manual conversion
+
+1. Click **Import ▸ Windows cursor (.zip of .cur/.ani)** or **… (folder of .cur/.ani)**.
+2. Choose your Windows cursor pack (folder or ZIP — it may contain an `install.inf`).
+3. The app works in the background: it reads the role mapping from `install.inf` (or infers it from file names like `Arrow.cur`, `Wait.ani`, `Hand.cur`…), converts `.cur`/`.ani` to Xcursor with [`win2xcur`](https://pypi.org/project/win2xcur/) (multiple sizes, hotspot and animation preserved), builds all 15 canonical roles with symlink aliases and an `index.theme`, and installs into `~/.local/share/icons`.
+
+*Screen recording of importing a Windows pack: background progress, then a confirmation toast and the new theme ready in the library.*
+
+### Installing `win2xcur` (Required for Windows Cursor Import)
+
+Cursor Shuffle converts `.cur`/`.ani` with the [`win2xcur`](https://pypi.org/project/win2xcur/) tool installed on your machine (a **one-time** install). If it is missing, the app shows a setup guide as soon as you click Import — pick your distro, copy each command, then press **Re-check** to unlock Import without restarting the app.
 
 ```bash
+# Ubuntu / Debian / Kali — Step 1: image libraries + pipx
+sudo apt update && sudo apt install -y pipx imagemagick
+# Step 2: install win2xcur
 pipx install win2xcur
 ```
 
-> **Important:** `win2xcur` converts image data, but does not rename files or
-> create X11/Wayland aliases. Do not copy its raw output directly into your
-> icons directory; the theme also needs canonical cursor names, aliases, and an
-> `index.theme` file.
-
-### Automated conversion (packs with `install.inf`)
-
-Set `SRC` to the downloaded ZIP or to an extracted folder containing
-`install.inf`. If the archive has both animated and static folders (such as
-`Cursors/` and `Static/`), the script prefers a folder whose path contains
-`cursor`; set `SRC` to the static folder to use those files instead.
-
-The script reads Windows cursor-role mappings, converts and renames the
-available cursors, creates standard aliases, validates the output, and installs
-the theme under `$XDG_DATA_HOME/icons/`. It rejects unsafe ZIP paths and will
-not overwrite a theme with the same folder name.
+```bash
+# Fedora — Step 1
+sudo dnf install -y pipx ImageMagick ImageMagick-libs
+# Step 2
+pipx install win2xcur
+```
 
 ```bash
-SRC="pack.zip"
-THEME_NAME="My-Theme"
-
-python3 - "$SRC" "$THEME_NAME" <<'PY'
-import os
-import re
-import shutil
-import stat
-import subprocess
-import sys
-import tempfile
-import zipfile
-from pathlib import Path
-
-KEY_TO_XCURSOR = {
-    "pointer": "default", "link": "pointer", "busy": "wait", "work": "progress",
-    "help": "help", "cross": "crosshair", "text": "text", "hand": "pencil",
-    "unavailiable": "not-allowed", "unavailable": "not-allowed",
-    "vert": "size_ver", "horz": "size_hor", "dgn1": "size_fdiag",
-    "dgn2": "size_bdiag", "move": "fleur", "alternate": "up-arrow",
-}
-POSITIONAL_XCURSOR = [
-    "default", "help", "progress", "wait", "crosshair", "text", "pencil",
-    "not-allowed", "size_ver", "size_hor", "size_fdiag", "size_bdiag",
-    "fleur", "up-arrow", "pointer",
-]
-SYMLINKS = {
-    "default": "left_ptr arrow alias copy link context-menu grab openhand dnd-copy dnd-link dotbox dot_box_mask icon target zoom-in zoom-out pirate center_ptr color-picker down-arrow left-arrow right-arrow draft_large draft_small draped_box ll_angle lr_angle ul_angle ur_angle top_left_arrow right_ptr top_left_corner top_right_corner top_side bottom_side left_side right_side top_tee bottom_tee left_tee right_tee sb_down_arrow sb_left_arrow sb_right_arrow vertical-text wayland-cursor x-cursor X_cursor 1081e37283d90000800003c07f3ef6bf 3085a0e285430894940527032f8b26df 6407b0e94181790501fd1e167b474872 640fb0e74195791501fd1ed57b41487f a2a266d0498c3104214a47bd64ab0fc8 b66166c04f8c3109214a4fbd64a50fc8".split(),
-    "pointer": "hand hand1 hand2 pointing_hand 9d800788f1b08800ae810202380a0822 e29285e634086352946a0e7090d73106".split(),
-    "wait": ["watch"],
-    "progress": "left_ptr_watch half-busy 00000000000000020006000e7e9ffc3f 08e8e1c95fe2fc01f976f1e063a24ccd 3ecb610c1bf2410f44200f48c40d3599".split(),
-    "help": "question_arrow whats_this left_ptr_help 5c6cd98b3f3ebcb1f9c7f1c204630408 d9ce0ab605698f320427677b458ad60b".split(),
-    "crosshair": "cross plus cell tcross cross_reverse diamond_cross".split(),
-    "text": "xterm ibeam".split(),
-    "pencil": ["draft"],
-    "not-allowed": "forbidden no-drop dnd-no-drop circle crossed_circle 03b6e0fcb3499374a867c041f52298f0".split(),
-    "size_ver": "ns-resize n-resize s-resize row-resize split_v v_double_arrow double_arrow sb_v_double_arrow size-ver 2870a09082c103050810ffdffffe0204 00008160000006810000408080010102".split(),
-    "size_hor": "ew-resize e-resize w-resize col-resize split_h h_double_arrow sb_h_double_arrow size-hor 028006030e0e7ebffc7f7070c0600140 14fef782d02440884392942c11205230".split(),
-    "size_fdiag": "nwse-resize nw-resize se-resize bd_double_arrow size-fdiag c7088f0f3e6c8088236ef8e1e3e70000".split(),
-    "size_bdiag": "nesw-resize ne-resize sw-resize fd_double_arrow size-bdiag fcf1c3c7cd4491d801f1e1c78f100000".split(),
-    "fleur": "move size_all grabbing closedhand dnd-move dnd-none dnd-ask all-scroll fcf21c00b30f7e3f83fe0dfd12e71cff 4498f0e0c1937ffe01fd06f973665830 9081237383d90e509aa00f00170e968f".split(),
-    "up-arrow": ["sb_up_arrow"],
-}
-
-src = Path(sys.argv[1]).expanduser().resolve()
-theme_name = sys.argv[2]
-dir_name = re.sub(r"[^A-Za-z0-9._-]+", "-", theme_name).strip("-") or "My-Theme"
-display_name = theme_name.replace("-", " ")
-if not src.exists():
-    sys.exit(f"Source does not exist: {src}")
-
-with tempfile.TemporaryDirectory() as tmp:
-    tmp_path = Path(tmp)
-    if src.is_file() and src.suffix.lower() == ".zip":
-        root = tmp_path / "src"
-        root.mkdir()
-        with zipfile.ZipFile(src) as archive:
-            root_resolved = root.resolve()
-            for member in archive.infolist():
-                dest = (root / member.filename).resolve()
-                if not dest.is_relative_to(root_resolved):
-                    sys.exit("Error: ZIP contains an unsafe path.")
-                if stat.S_ISLNK(member.external_attr >> 16):
-                    sys.exit("Error: ZIP contains a symlink; inspect it manually.")
-            archive.extractall(root)
-    else:
-        root = src
-
-    infs = sorted(
-        (p for p in root.rglob("*") if p.is_file() and p.name.lower() == "install.inf"),
-        key=lambda p: len(p.parts),
-    )
-    if not infs:
-        sys.exit("Error: install.inf not found.")
-    inf_path = next(
-        (p for p in infs if "cursor" in str(p.parent.relative_to(root)).lower()),
-        infs[0],
-    )
-
-    raw_bytes = inf_path.read_bytes()
-    text = (
-        raw_bytes.decode("utf-16")
-        if raw_bytes.startswith((b"\xff\xfe", b"\xfe\xff"))
-        else raw_bytes.decode("utf-8-sig", errors="replace")
-    )
-    section, strings, scheme_items = "", {}, []
-    for line in text.splitlines():
-        line = line.split(";", 1)[0].strip()
-        if not line:
-            continue
-        if line.startswith("[") and line.endswith("]"):
-            section = line[1:-1].strip().lower()
-        elif section == "strings" and "=" in line:
-            key, value = line.split("=", 1)
-            strings[key.strip().lower()] = value.strip().strip("\"'")
-        elif section == "scheme.cur":
-            item = re.sub(
-                r"%([^%]+)%",
-                lambda match: strings.get(match.group(1).lower(), match.group(0)),
-                line.strip("\"'"),
-            )
-            scheme_items.append(Path(item.replace("\\", "/")).name)
-
-    mapping = {
-        xc_name: Path(strings[key].replace("\\", "/")).name
-        for key, xc_name in KEY_TO_XCURSOR.items()
-        if key in strings
-    }
-    for index, xc_name in enumerate(POSITIONAL_XCURSOR):
-        if xc_name not in mapping and index < len(scheme_items):
-            mapping[xc_name] = scheme_items[index]
-
-    files_ci = {
-        path.name.lower(): path for path in inf_path.parent.iterdir() if path.is_file()
-    }
-    plan = [
-        (files_ci[windows_name.lower()], xc_name)
-        for xc_name, windows_name in mapping.items()
-        if windows_name.lower() in files_ci
-    ]
-    if not plan:
-        sys.exit("Error: no cursor files referenced by install.inf were found beside it.")
-
-    raw_out = tmp_path / "raw"
-    theme_dir = tmp_path / dir_name
-    cursors_dir = theme_dir / "cursors"
-    raw_out.mkdir()
-    cursors_dir.mkdir(parents=True)
-    subprocess.run(
-        ["win2xcur", "-o", str(raw_out), *(str(path) for path, _ in plan)],
-        check=True,
-    )
-    for source_file, xc_name in plan:
-        converted = raw_out / source_file.stem
-        if not converted.is_file():
-            sys.exit(f"Conversion did not create expected file: {converted.name}")
-        shutil.copy2(converted, cursors_dir / xc_name)
-
-    for target, aliases in SYMLINKS.items():
-        if (cursors_dir / target).is_file():
-            for alias in aliases:
-                (cursors_dir / alias).symlink_to(target)
-
-    (theme_dir / "index.theme").write_text(
-        f"[Icon Theme]\nName={display_name}\nInherits=Adwaita\n\n[Cursor]\n",
-        encoding="utf-8",
-    )
-    for cursor in cursors_dir.iterdir():
-        if not cursor.resolve().is_file() or cursor.resolve().read_bytes()[:4] != b"Xcur":
-            sys.exit(f"Invalid Xcursor file: {cursor.name}")
-
-    data_home = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
-    destination = data_home / "icons" / dir_name
-    if destination.exists() or destination.is_symlink():
-        sys.exit(f"Theme already exists: {destination}. Choose a different THEME_NAME.")
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(theme_dir, destination, symlinks=True)
-    print(f"Installed '{display_name}' to {destination}")
-PY
+# Arch / Manjaro — Step 1
+sudo pacman -S --needed pipx imagemagick
+# Step 2
+pipx install win2xcur
 ```
 
-When conversion finishes, click **Refresh** in Cursor Manager. You can also
-select **Import → From Folder** and choose the generated theme folder.
+**Quick fixes:**
 
-### Manual conversion (packs without `install.inf`)
+- **Missing `libMagickWand`** (win2xcur errors while converting a file): install your distro's ImageMagick package from Step 1 above (`imagemagick` on Ubuntu/Debian, plus `ImageMagick-libs` on Fedora), then retry the import — no need to reinstall `win2xcur`.
+- **The app says `win2xcur` is not found even though you installed it with pipx**: an AppImage launched from GNOME does not inherit your terminal's `PATH`. Cursor Shuffle searches in the order `PATH` → `~/.local/bin/win2xcur` → `/usr/local/bin/win2xcur` → `/usr/bin/win2xcur`, so just press **Re-check** in the guide dialog; if it still isn't found, verify with `ls ~/.local/bin/win2xcur` in a terminal.
+
+Import also supports the familiar Xcursor formats: **ZIP/TAR archives** and **theme folders** — all extracted safely (path traversal and symlinks escaping the target folder are blocked).
+
+![Automation tab with shuffle situations](assets/screenshot-automation.png)
+
+*Automation tab: shuffle trigger situations, per-role pinning, GNOME/Flatpak integration and the system tray.*
+
+## Installation
+
+### AppImage (recommended)
 
 ```bash
-unzip pack.zip -d src
-mkdir -p raw My-Theme/cursors
-shopt -s nullglob
-files=(src/*.ani src/*.cur)
-if ((${#files[@]} == 0)); then
-  echo "No .ani or .cur files found" >&2
-  exit 1
-fi
-win2xcur -o raw "${files[@]}"
+chmod +x Cursor_Shuffle-*-x86_64.AppImage
+./Cursor_Shuffle-*-x86_64.AppImage
 ```
 
-Rename the converted files from `raw/` into `My-Theme/cursors/` according to
-the pack's documentation. Ignore Windows-specific roles such as `Pin` and
-`Person`.
-
-#### Canonical Xcursor names
-
-| Windows role | Common filename | Canonical Xcursor name |
-| :--- | :--- | :--- |
-| `Arrow` | `Normal`, `Pointer` | `default` |
-| `Hand` | `Link` | `pointer` |
-| `Wait` | `Busy` | `wait` |
-| `AppStarting` | `Working` | `progress` |
-| `Help` | `Help` | `help` |
-| `Crosshair` | `Precision` | `crosshair` |
-| `IBeam` | `Text` | `text` |
-| `NWPen` | `Handwriting` | `pencil` |
-| `No` | `Unavailable` | `not-allowed` |
-| `SizeNS` | `Vertical` | `size_ver` |
-| `SizeWE` | `Horizontal` | `size_hor` |
-| `SizeNWSE` | `Diagonal1` | `size_fdiag` |
-| `SizeNESW` | `Diagonal2` | `size_bdiag` |
-| `SizeAll` | `Move` | `fleur` |
-| `UpArrow` | `Alternate` | `up-arrow` |
-
-### Generate Xcursor aliases
-
-Run this script inside `My-Theme/cursors/` to create standard X11, Wayland, and
-legacy aliases pointing to the canonical files:
-
-<details>
-<summary>Show alias generation script</summary>
+The AppImage uses a **static FUSE 3 runtime**, so it runs on newer distros that only ship FUSE 3 (Ubuntu 24.04+, Fedora…) without needing `libfuse2`. On a machine with no FUSE at all, run it with:
 
 ```bash
-cd My-Theme/cursors
-
-while read -r target aliases; do
-  for a in $aliases; do ln -sf "$target" "$a"; done
-done << 'EOF'
-default left_ptr arrow alias copy link context-menu grab openhand dnd-copy dnd-link dotbox dot_box_mask icon target zoom-in zoom-out pirate center_ptr color-picker down-arrow left-arrow right-arrow draft_large draft_small draped_box ll_angle lr_angle ul_angle ur_angle top_left_arrow right_ptr top_left_corner top_right_corner top_side bottom_side left_side right_side top_tee bottom_tee left_tee right_tee sb_down_arrow sb_left_arrow sb_right_arrow vertical-text wayland-cursor x-cursor X_cursor 1081e37283d90000800003c07f3ef6bf 3085a0e285430894940527032f8b26df 6407b0e94181790501fd1e167b474872 640fb0e74195791501fd1ed57b41487f a2a266d0498c3104214a47bd64ab0fc8 b66166c04f8c3109214a4fbd64a50fc8
-pointer hand hand1 hand2 pointing_hand 9d800788f1b08800ae810202380a0822 e29285e634086352946a0e7090d73106
-wait watch
-progress left_ptr_watch half-busy 00000000000000020006000e7e9ffc3f 08e8e1c95fe2fc01f976f1e063a24ccd 3ecb610c1bf2410f44200f48c40d3599
-help question_arrow whats_this left_ptr_help 5c6cd98b3f3ebcb1f9c7f1c204630408 d9ce0ab605698f320427677b458ad60b
-crosshair cross plus cell tcross cross_reverse diamond_cross
-text xterm ibeam
-pencil draft
-not-allowed forbidden no-drop dnd-no-drop circle crossed_circle 03b6e0fcb3499374a867c041f52298f0
-size_ver ns-resize n-resize s-resize row-resize split_v v_double_arrow double_arrow sb_v_double_arrow size-ver 2870a09082c103050810ffdffffe0204 00008160000006810000408080010102
-size_hor ew-resize e-resize w-resize col-resize split_h h_double_arrow sb_h_double_arrow size-hor 028006030e0e7ebffc7f7070c0600140 14fef782d02440884392942c11205230
-size_fdiag nwse-resize nw-resize se-resize bd_double_arrow size-fdiag c7088f0f3e6c8088236ef8e1e3e70000
-size_bdiag nesw-resize ne-resize sw-resize fd_double_arrow size-bdiag fcf1c3c7cd4491d801f1e1c78f100000
-fleur move size_all grabbing closedhand dnd-move dnd-none dnd-ask all-scroll fcf21c00b30f7e3f83fe0dfd12e71cff 4498f0e0c1937ffe01fd06f973665830 9081237383d90e509aa00f00170e968f
-up-arrow sb_up_arrow
-EOF
+APPIMAGE_EXTRACT_AND_RUN=1 ./Cursor_Shuffle-*-x86_64.AppImage
 ```
 
-</details>
+On first run from the AppImage file, the app installs a shortcut into the GNOME App Grid by itself.
 
-### Finish, verify, and install
+> **No bundled cursor packs** — The AppImage/Flatpak/source install does **not** include any cursor packs or themes. On first launch, use **Import ▸ Download BLZ cursor packs…** to add cursor sets from the official BLZ channels, or import Windows `.cur`/`.ani` packs.
 
-Create `My-Theme/index.theme`; the `[Cursor]` section header is required:
+### Flatpak (from source)
 
-```ini
-[Icon Theme]
-Name=My Theme
-Inherits=Adwaita
-
-[Cursor]
-```
-
-Verify that there are no broken symlinks or invalid files, then install to the XDG user icon directory:
+The manifest lives at [`flatpak/io.github.tx207.cursor-shuffle.yml`](flatpak/io.github.tx207.cursor-shuffle.yml) (before publishing, update the manifest's `tag`/`commit` to the release):
 
 ```bash
-cd My-Theme
-find cursors -xtype l          # Should output nothing (no broken symlinks)
-for f in cursors/*; do
-  file "$(readlink -f "$f")" | grep -q 'Xcursor data' || echo "INVALID: $f"
-done
-
-icons_dir="${XDG_DATA_HOME:-$HOME/.local/share}/icons"
-dest="$icons_dir/My-Theme"
-if [ -e "$dest" ]; then
-  echo "Theme already exists: $dest" >&2
-  exit 1
-fi
-mkdir -p "$icons_dir" && cp -a ../My-Theme "$icons_dir/"
+flatpak-builder --user --install --force-clean build-dir \
+  flatpak/io.github.tx207.cursor-shuffle.yml
+flatpak run io.github.tx207.cursor-shuffle
 ```
 
----
+### Run from source
 
-## Building and Releasing (For Contributors)
+Needs Python ≥ 3.10. Fastest way:
 
-### Build the AppImage
+```bash
+git clone https://github.com/tx207/cursor-shuffle.git
+cd cursor-shuffle
+./run.sh            # creates a .venv and installs PySide6 if needed
+```
 
-Build on Linux for the target architecture. The script requires the project
-virtual environment and `appimagetool` either on `PATH` or in `tools/`:
+Or manually:
 
 ```bash
 python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt pyinstaller
-./build-appimage.sh
+. .venv/bin/activate
+pip install -r requirements.txt
+python3 main.py
 ```
 
-The script writes `Cursor_Manager-<version>-<architecture>.AppImage` in the
-repository root. Upload that file as an asset when creating the GitHub release;
-the installation instructions above direct users to the latest release.
+## Quick usage
 
-### Build the Flatpak locally
+- **Tick themes** in the left column to put them in the shuffle pool; use the *User / System / Shuffle pool* filters and the *Random ▾* menu to quickly select all user themes or none.
+- **Hover a preview tile** to try the exact cursor image (animation included) inside the app; the grid below shows every cursor of the theme, including what is inherited from the parent theme.
+- **Apply a theme** with the *Apply theme* button (or double-click it) — the app syncs GNOME/GTK/KDE/… and shows a confirmation toast.
+- **Change size** with the slider or the 16/24/32/48/64 px stops; turn on *Instant* to apply while dragging.
+- **Remap a single cursor role**: pick a *Cursor role* → *Use image* in the preview pane (e.g. use the `pointer` image for `default`), *Default* to restore that one role, *Restore originals* to clear every remap.
 
-Install `flatpak` and `flatpak-builder`, add Flathub if needed, then run:
+### Shortcuts & CLI
+
+| Action | How |
+|---|---|
+| Shuffle now (counts toward N when the *After N presses* situation is on) | *Shuffle now* button, in-window shortcut `Ctrl+Alt+R` (editable), tray, or `cursor-shuffle --random` |
+| Rotate immediately, ignoring the counter | `cursor-shuffle --shuffle-force` |
+| Toggle shuffle situations from the terminal | `cursor-shuffle --set-triggers timer,clicks` (ids: `timer`, `clicks`, `startup`, `schedule`, `per_role`, `idle`); list them with `--list-triggers`. The legacy `--set-mode per_click` is still accepted and maps to the matching situation |
+| Apply a theme by id | `cursor-shuffle --apply <theme-id>` |
+| Set size | `cursor-shuffle --size 32` |
+| Show status | `cursor-shuffle --status` |
+| Run in background (at login) | `cursor-shuffle --background` |
+| GNOME global shortcut | Enable on the Automation tab — registers a system shortcut so you can shuffle even while the app window is hidden |
+
+The app is **single-instance**: invoking `cursor-shuffle` again brings the running window to the front instead of opening a new one.
+
+## Configuration & data
+
+| Location | Contents |
+|---|---|
+| `~/.config/cursor-shuffle/settings.json` | All settings (shuffle situations, pinned roles, pool, size, shortcuts…) |
+| `~/.cache/cursor-shuffle/` | Cache for background tasks (import staging lives in the config dir) |
+| `~/.local/share/icons/<Theme>/` | User themes — where Windows and Xcursor imports are installed |
+| `~/.config/cursor-shuffle/cursor-originals/` | Backup of original cursors made when you remap individual roles |
+
+On Flatpak these paths live inside the sandbox data dir; the app uses `--filesystem=xdg-data/icons:create` and `~/.icons` (optional override) so themes show up correctly on the host.
+
+## Development & packaging
 
 ```bash
-sudo apt install flatpak flatpak-builder
-flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-flatpak-builder --force-clean --user --install --repo=repo build-dir flatpak/io.github.tx207.cursor-manager.yml
+# Tests (headless Qt)
+QT_QPA_PLATFORM=offscreen python3 -m pytest tests/ -q
+
+# Build the AppImage: needs a .venv with PySide6 + PyInstaller
+pip install pyinstaller
+./build-appimage.sh        # -> Cursor_Shuffle-<version>-x86_64.AppImage
 ```
 
-The manifest uses a pinned GitHub commit. Local uncommitted changes are not
-included unless the manifest source commit is updated.
+The bundle is aggressively slimmed down: the PyInstaller spec drops unused Qt modules (WebEngine, QML/Quick, 3D, SQL, Multimedia…), strips all binaries/libraries, and removes `__pycache__`/tests/headers/spare translations from the AppDir. The AppImage is compressed with **zstd** — the static FUSE 3 runtime can only mount gzip/zstd, not xz, so xz would make the AppImage fail to start on FUSE3-only distros. If you build your own xz-capable runtime, force it with `APPIMAGE_COMP=xz ./build-appimage.sh`.
 
-## Flatpak Linting (For Contributors)
+Build-time environment variables: `APPIMAGETOOL` (path to appimagetool), `APPIMAGETOOL_RUNTIME_FILE` (explicit FUSE 3 runtime), `APPIMAGE_COMP`.
 
-To validate the Flathub manifest and build repository:
+### Compact architecture
 
-```bash
-flatpak run --command=flatpak-builder-lint org.flatpak.Builder manifest flatpak/io.github.tx207.cursor-manager.yml
-flatpak run --command=flatpak-builder-lint org.flatpak.Builder repo repo
 ```
+main.py                     thin entrypoint (--version needs no Qt)
+cursor_shuffle/
+├── app.py                  CLI + GUI bootstrap (lazy Qt imports)
+├── ui.py                   PySide6 UI (toasts, progress, async previews)
+├── randomizer.py           Shuffle Bag + trigger situations + role pins + config migration
+├── windows_cursor.py       .cur/.ani conversion + install.inf -> Xcursor
+├── xcursor.py              Xcursor parser (QImage for threads), LRU cache, scanner
+├── cursor_customization.py theme remapping + per-role mixed themes
+├── platform_backend.py     gsettings/GTK/KDE/Hyprland, autostart, IPC
+└── gnome_cursor_theme.py   generates cursors_scalable for GNOME Shell
+```
+
+## Troubleshooting
+
+- **Cursor doesn't change in some old windows** — a few already-open Flatpak/XWayland windows need to be closed and reopened to pick up the new theme or size.
+- **No tray icon on GNOME** — GNOME hides the tray by default; enable the *App Indicator* extension or use the “Minimize to Dock” close behavior.
+- **Windows import reports missing `win2xcur` / `libMagickWand`** — see [Installing `win2xcur`](#installing-win2xcur-required-for-windows-cursor-import) above.
+- **A theme doesn't show in the library** — a valid theme needs an `index.theme` and a `cursors/` folder; press *Refresh* to rescan after copying a theme into `~/.local/share/icons` by hand.
 
 ## License
 
-GPL-3.0-only
+GPL-3.0
+
+---
+<div align="center">
+
+Press ⭐ if Cursor Shuffle makes your desktop feel more alive every day.
+
+</div>

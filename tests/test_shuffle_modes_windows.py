@@ -1,0 +1,792 @@
+"""Cursor Shuffle 2.0 tests: shuffle modes, Windows import, cursor fix, migration."""
+from __future__ import annotations
+
+import json
+import os
+import random
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from unittest.mock import patch
+
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtGui import QPixmap
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from cursor_shuffle import APP_NAME, APP_VERSION  # noqa: E402
+from cursor_shuffle.cursor_customization import generate_mixed_cursor_theme  # noqa: E402
+from cursor_shuffle.i18n import Translator  # noqa: E402
+from cursor_shuffle.randomizer import (  # noqa: E402
+    CANONICAL_ROLES,
+    default_settings,
+    detect_conflicts,
+    load_settings_file,
+    migrate_legacy_config,
+    parse_schedule_times,
+    plan_shuffle,
+    record_shuffle_outcome,
+)
+from cursor_shuffle import ui as ui_module  # noqa: E402
+from cursor_shuffle.ui import (  # noqa: E402
+    BLZ_DOWNLOAD_LINKS,
+    BLZ_OFFICIAL_LINK_KEYS,
+    BlzGuideDialog,
+    CheckerboardCanvas,
+    CursorPreviewWidget,
+    Win2xcurSetupDialog,
+)
+from cursor_shuffle import windows_cursor as wc_module  # noqa: E402
+from cursor_shuffle.windows_cursor import (  # noqa: E402
+    WIN2XCUR_SETUP_COMMANDS,
+    Win2xcurConversionError,
+    Win2xcurNotFoundError,
+    build_windows_theme,
+    convert_with_win2xcur,
+    find_win2xcur,
+    map_windows_filename,
+    parse_install_inf,
+    win2xcur_search_paths,
+)
+from cursor_shuffle.xcursor import (  # noqa: E402
+    get_thumbnail_if_cached,
+    load_theme_info,
+    parse_xcursor,
+    parse_xcursor_images,
+    prime_thumbnail_cache,
+)
+
+
+# QWidget/QPixmap tests below need a GUI application even when run standalone.
+_APP = QApplication.instance() or QApplication([])
+
+
+def make_dib_cur(path: Path, w: int = 16, h: int = 16, xhot: int = 3, yhot: int = 5) -> None:
+    dib_hdr = struct.pack("<IiiHHIIiiII", 40, w, h * 2, 1, 32, 0, 0, 0, 0, 0, 0)
+    dib = dib_hdr + b"\x00\x00\xff\xff" * (w * h) + b"\x00" * (((w + 31) // 32) * 4 * h)
+    entry = struct.pack("<BBBBHHII", w, h, 0, 0, xhot, yhot, len(dib), 6 + 16)
+    path.write_bytes(struct.pack("<HHH", 0, 2, 1) + entry + dib)
+
+
+def make_cur_blob(w: int = 16, h: int = 16) -> bytes:
+    dib_hdr = struct.pack("<IiiHHIIiiII", 40, w, h * 2, 1, 32, 0, 0, 0, 0, 0, 0)
+    dib = dib_hdr + b"\x00\xff\x00\xff" * (w * h) + b"\x00" * 64
+    entry = struct.pack("<BBBBHHII", w, h, 0, 0, 2, 2, len(dib), 22)
+    return struct.pack("<HHH", 0, 2, 1) + entry + dib
+
+
+def make_ani(path: Path, frames: int = 3) -> None:
+    def chunk(cid: bytes, body: bytes) -> bytes:
+        return cid + struct.pack("<I", len(body)) + body + (b"\x00" if len(body) % 2 else b"")
+
+    anih = struct.pack("<IIIIIIIIII", 36, frames, frames, 16, 16, 32, 1, 6, 0, 0)
+    fram_body = b"fram" + b"".join(chunk(b"icon", make_cur_blob()) for _ in range(frames))
+    fram = b"LIST" + struct.pack("<I", len(fram_body)) + fram_body
+    body = b"ACON" + chunk(b"anih", anih) + fram
+    path.write_bytes(b"RIFF" + struct.pack("<I", len(body)) + body)
+
+
+
+def make_cur_blob_multi(entries) -> bytes:
+    """ICONDIR blob with several (size, xhot, yhot, bgra) entries."""
+    def dib(w, h, bgra):
+        hdr = struct.pack("<IiiHHIIiiII", 40, w, h * 2, 1, 32, 0, 0, 0, 0, 0, 0)
+        return hdr + bytes(bgra) * (w * h) + b"\x00" * (((w + 31) // 32) * 4 * h)
+
+    blobs = [dib(s, s, c) for s, _x, _y, c in entries]
+    out = bytearray(struct.pack("<HHH", 0, 2, len(entries)))
+    offset = 6 + 16 * len(entries)
+    for (size, xh, yh, _c), d in zip(entries, blobs):
+        out += struct.pack("<BBBBHHII", size, size, 0, 0, xh, yh, len(d), offset)
+        offset += len(d)
+    for d in blobs:
+        out += d
+    return bytes(out)
+
+
+def make_xcursor(path: Path, size: int = 16, xhot: int = 4, yhot: int = 6) -> None:
+    header = struct.pack("<4sIII", b"Xcur", 16, 0x10000, 1)
+    toc = struct.pack("<III", 0xFFFD0002, size, 16 + 12)
+    chunk_hdr = struct.pack("<IIIIIIIII", 36, 0xFFFD0002, size, 1, size, size, xhot, yhot, 50)
+    pixels = b"\x00\x80\xff\xff" * (size * size)
+    path.write_bytes(header + toc + chunk_hdr + pixels)
+
+FAKE_WIN2XCUR_SCRIPT = r"""#!/usr/bin/env python3
+import os, struct, sys
+from pathlib import Path
+args = sys.argv[1:]
+outdir = Path(args[args.index("-o") + 1]) if "-o" in args else Path(".")
+src = Path([a for a in args if not a.startswith("-")][0])
+log = os.environ.get("FAKE_WIN2XCUR_LOG")
+if log:
+    with open(log, "a", encoding="utf-8") as fh:
+        fh.write(src.name + "\n")
+if os.environ.get("FAKE_WIN2XCUR_FAIL_MAGICK"):
+    print("wand.exceptions.MagickWandImportError: libMagickWand-7.Q16HDRI.so: cannot open shared object file", file=sys.stderr)
+    sys.exit(0)  # real win2xcur exits 0 even when a file fails
+blue = (sum(src.stem.encode()) % 180) + 10
+frames = [(16, 2, 2, 100), (16, 5, 5, 200)] if src.suffix.lower() == ".ani" else [(16, 1, 2, 60)]
+outdir.mkdir(parents=True, exist_ok=True)
+hdr = struct.pack("<4sIII", b"Xcur", 16, 0x10000, len(frames))
+toc = b""
+pos = 16 + 12 * len(frames)
+chunks = b""
+for size, xh, yh, delay in frames:
+    toc += struct.pack("<III", 0xFFFD0002, size, pos)
+    chunk = struct.pack("<IIIIIIIII", 36, 0xFFFD0002, size, 1, size, size, xh, yh, delay) + bytes([blue, 0, 0, 255]) * (size * size)
+    chunks += chunk
+    pos += len(chunk)
+(outdir / src.stem).write_bytes(hdr + toc + chunks)
+"""
+
+
+def make_fake_win2xcur(directory: Path) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    script = directory / "win2xcur"
+    script.write_text(FAKE_WIN2XCUR_SCRIPT, encoding="utf-8")
+    script.chmod(0o755)
+    return script
+
+
+def _fake_color_blue(stem: str) -> int:
+    return (sum(stem.encode()) % 180) + 10
+
+
+def _pool(n: int = 4) -> list[dict]:
+    return [{"id": f"t{i}", "name": f"T{i}", "user": True, "path": f"/themes/t{i}"} for i in range(n)]
+
+
+def _settings(**overrides) -> dict:
+    cfg = default_settings()
+    cfg.update({"random_pool_mode": "all", "active_theme": "", "shuffle_bag": []})
+    cfg.update(overrides)
+    return cfg
+
+
+class TestShuffleTriggers(unittest.TestCase):
+    """One bag mechanism; many trigger situations; pinned roles; conflicts."""
+
+    def test_bag_cycles_without_repeat(self):
+        cfg = _settings()
+        seen = []
+        for _ in range(4):
+            plan = plan_shuffle(_pool(), cfg, trigger="manual", rng=random.Random(7))
+            self.assertTrue(plan["triggered"])
+            seen.append(plan["choice"]["id"])
+            cfg["active_theme"] = plan["choice"]["id"]
+            cfg["shuffle_bag"] = plan["shuffle_bag"]
+        self.assertEqual(len(set(seen)), 4)
+
+    def test_bag_never_repeats_active_theme(self):
+        for seed in range(20):
+            cfg = _settings(active_theme="t0")
+            plan = plan_shuffle(_pool(), cfg, trigger="manual", rng=random.Random(seed))
+            self.assertNotEqual(plan["choice"]["id"], "t0")
+
+    def test_clicks_trigger_counts_presses_until_threshold(self):
+        cfg = _settings(shuffle_triggers=["clicks"], clicks_per_shuffle=3)
+        rng = random.Random(1)
+        for expected in (1, 2):
+            plan = plan_shuffle(_pool(), cfg, trigger="manual", rng=rng)
+            self.assertFalse(plan["triggered"])
+            self.assertEqual(plan["reason"], "counted")
+            self.assertEqual(plan["click_counter"], expected)
+            cfg["shuffle_click_counter"] = plan["click_counter"]
+        plan = plan_shuffle(_pool(), cfg, trigger="manual", rng=rng)
+        self.assertTrue(plan["triggered"])
+        self.assertEqual(plan["click_counter"], 0)
+        self.assertIsNotNone(plan["choice"])
+
+    def test_manual_fires_immediately_when_clicks_trigger_off(self):
+        cfg = _settings(shuffle_click_counter=4, clicks_per_shuffle=5)
+        plan = plan_shuffle(_pool(), cfg, trigger="manual")
+        self.assertTrue(plan["triggered"])
+        self.assertEqual(plan["click_counter"], 0)
+
+    def test_auto_triggers_respect_cooldown_but_manual_and_force_bypass(self):
+        cfg = _settings(shuffle_triggers=["timer"], last_random_at=1000.0)
+        plan = plan_shuffle(_pool(), cfg, trigger="timer", now=1005.0)
+        self.assertFalse(plan["triggered"])
+        self.assertEqual(plan["reason"], "cooldown")
+        for trig in ("manual", "force"):
+            plan = plan_shuffle(_pool(), cfg, trigger=trig, now=1005.0)
+            self.assertTrue(plan["triggered"], trig)
+
+    def test_per_role_assigns_every_role_and_pins_win(self):
+        cfg = _settings(
+            shuffle_triggers=["per_role"],
+            pinned_roles={"pointer": "t2", "wait": "t1"},
+        )
+        plan = plan_shuffle(_pool(), cfg, trigger="manual", rng=random.Random(3))
+        self.assertTrue(plan["triggered"])
+        assignments = plan["role_assignments"]
+        self.assertEqual(set(assignments), set(CANONICAL_ROLES))
+        self.assertEqual(assignments["pointer"], "t2")  # pinned pack wins
+        self.assertEqual(assignments["wait"], "t1")
+        self.assertTrue(set(assignments.values()) <= {f"t{i}" for i in range(4)})
+
+    def test_per_role_bags_do_not_repeat_per_role(self):
+        cfg = _settings(shuffle_triggers=["per_role"])
+        seen = {role: [] for role in CANONICAL_ROLES}
+        rng = random.Random(11)
+        for _ in range(4):
+            plan = plan_shuffle(_pool(), cfg, trigger="timer", rng=rng, now=2000.0)
+            self.assertTrue(plan["triggered"])
+            for role, tid in plan["role_assignments"].items():
+                seen[role].append(tid)
+            cfg["role_bags"] = plan["role_bags"]
+            cfg["per_role_last_assignments"] = plan["role_assignments"]
+        for role, draws in seen.items():
+            self.assertEqual(len(set(draws)), 4, role)
+
+    def test_pins_override_whole_theme_activation(self):
+        cfg = _settings(pinned_roles={"text": "t3"})
+        plan = plan_shuffle(_pool(), cfg, trigger="manual", rng=random.Random(5))
+        self.assertTrue(plan["triggered"])
+        assignments = plan["role_assignments"]
+        self.assertIsNotNone(assignments)
+        self.assertEqual(assignments["text"], "t3")
+        self.assertEqual(assignments["default"], plan["choice"]["id"])
+
+    def test_pin_may_come_from_outside_pool(self):
+        themes = _pool() + [{"id": "outside", "name": "Out", "user": True, "path": "/themes/out"}]
+        cfg = _settings(
+            random_pool_mode="selected",
+            random_included=["t0", "t1"],
+            pinned_roles={"pointer": "outside"},
+        )
+        plan = plan_shuffle(themes, cfg, trigger="manual", rng=random.Random(2))
+        self.assertEqual(plan["role_assignments"]["pointer"], "outside")
+        self.assertIn(plan["choice"]["id"], ("t0", "t1"))
+
+    def test_empty_pool_never_triggers_but_still_counts(self):
+        cfg = _settings(
+            shuffle_triggers=["clicks"], clicks_per_shuffle=3,
+            random_pool_mode="selected", random_included=[],
+        )
+        plan = plan_shuffle(_pool(), cfg, trigger="manual")
+        self.assertFalse(plan["triggered"])
+        self.assertEqual(plan["reason"], "empty_pool")
+        self.assertEqual(plan["pool_size"], 0)
+        self.assertEqual(plan["click_counter"], 1)
+
+    def test_conflicts_flagged(self):
+        warn_ids = {c["id"] for c in detect_conflicts(_settings(
+            shuffle_triggers=["per_role"], pinned_roles={"pointer": "t1"}))}
+        self.assertIn("per_role_pin", warn_ids)
+        frequent = detect_conflicts(_settings(
+            shuffle_triggers=["timer", "clicks"], interval_minutes=1, clicks_per_shuffle=2))
+        self.assertIn("too_frequent", {c["id"] for c in frequent})
+        self.assertEqual([c["severity"] for c in frequent if c["id"] == "too_frequent"], ["warn"])
+        idle_timer = detect_conflicts(_settings(shuffle_triggers=["idle", "timer"]))
+        self.assertIn("idle_timer", {c["id"] for c in idle_timer})
+        manual_only = detect_conflicts(_settings())
+        self.assertIn("manual_only", {c["id"] for c in manual_only})
+        clean = detect_conflicts(_settings(shuffle_triggers=["startup"]))
+        self.assertEqual(clean, [])
+
+    def test_record_outcome_updates_history_and_stats(self):
+        cfg = default_settings()
+        record_shuffle_outcome(cfg, "t1")
+        record_shuffle_outcome(cfg, "t2")
+        record_shuffle_outcome(cfg, "t1")
+        self.assertEqual(cfg["shuffle_history"], ["t1", "t2"])
+        self.assertEqual(cfg["shuffle_stats"], {"t1": 2, "t2": 1})
+
+    def test_per_role_percent_keeps_most_roles_on_base(self):
+        cfg = _settings(
+            shuffle_triggers=["per_role"],
+            per_role_random_percent=10,
+            pinned_roles={"pointer": "t2"},
+        )
+        plan = plan_shuffle(_pool(), cfg, trigger="timer", rng=random.Random(4), now=3000.0)
+        self.assertTrue(plan["triggered"])
+        self.assertIsNotNone(plan["choice"])  # base theme drawn for the kept roles
+        base_id = plan["choice"]["id"]
+        assignments = plan["role_assignments"]
+        self.assertEqual(assignments["pointer"], "t2")  # pin always wins
+        changed = [r for r, tid in assignments.items() if tid != base_id and r != "pointer"]
+        # 10% of 14 unpinned roles -> 1 randomised role may land off-base;
+        # at most 2 can differ (the randomised ones), the rest stay on base.
+        self.assertLessEqual(len(changed), 2)
+
+    def test_per_role_avoid_last_never_reuses_previous_source(self):
+        pool2 = _pool(2)
+        cfg = _settings(shuffle_triggers=["per_role"], per_role_avoid_last=True)
+        rng = random.Random(6)
+        first = plan_shuffle(pool2, cfg, trigger="timer", rng=rng, now=4000.0)
+        cfg["role_bags"] = first["role_bags"]
+        cfg["per_role_last_assignments"] = first["role_assignments"]
+        second = plan_shuffle(pool2, cfg, trigger="timer", rng=rng, now=5000.0)
+        for role in CANONICAL_ROLES:
+            self.assertNotEqual(
+                second["role_assignments"][role], first["role_assignments"][role], role,
+            )
+
+    def test_cooldown_setting_is_honoured_and_clamped(self):
+        cfg = _settings(shuffle_triggers=["timer"], last_random_at=1000.0, auto_cooldown_seconds=0)
+        plan = plan_shuffle(_pool(), cfg, trigger="timer", now=1001.0)
+        self.assertTrue(plan["triggered"])  # cooldown disabled -> fires at once
+        cfg["auto_cooldown_seconds"] = 3600
+        plan = plan_shuffle(_pool(), cfg, trigger="timer", now=1001.0)
+        self.assertFalse(plan["triggered"])
+        self.assertEqual(plan["reason"], "cooldown")
+
+    def test_parse_schedule_times_drops_junk(self):
+        self.assertEqual(
+            parse_schedule_times("08:00, 18:30,25:99,foo,7:05"),
+            [(7, 5), (8, 0), (18, 30)],
+        )
+        self.assertEqual(parse_schedule_times(""), [])
+        self.assertEqual(parse_schedule_times(None), [])
+
+
+class TestTriggerMigration(unittest.TestCase):
+    def _load(self, data: dict) -> dict:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "cursor-shuffle" / "settings.json"
+            cfg_path.parent.mkdir(parents=True)
+            cfg_path.write_text(json.dumps(data), encoding="utf-8")
+            return load_settings_file(cfg_path)
+
+    def test_per_click_mode_migrates_to_clicks_and_timer(self):
+        cfg = self._load({"shuffle_mode": "per_click", "random_enabled": True, "clicks_per_shuffle": 7})
+        self.assertEqual(cfg["shuffle_triggers"], ["timer", "clicks"])
+        self.assertEqual(cfg["clicks_per_shuffle"], 7)
+
+    def test_per_role_mode_migrates(self):
+        cfg = self._load({"shuffle_mode": "per_role", "random_enabled": True})
+        self.assertIn("per_role", cfg["shuffle_triggers"])
+        cfg = self._load({"shuffle_mode": "per_role", "random_enabled": False})
+        self.assertEqual(cfg["shuffle_triggers"], ["per_role"])
+
+    def test_plain_modes_respect_random_enabled(self):
+        cfg = self._load({"shuffle_mode": "theme_random", "random_enabled": True})
+        self.assertEqual(cfg["shuffle_triggers"], ["timer"])
+        cfg = self._load({"shuffle_mode": "theme_bag", "random_enabled": False})
+        self.assertEqual(cfg["shuffle_triggers"], [])
+
+    def test_random_on_start_adds_startup_trigger(self):
+        cfg = self._load({"shuffle_mode": "theme_bag", "random_enabled": True, "random_on_start": True})
+        self.assertEqual(cfg["shuffle_triggers"], ["timer", "startup"])
+
+    def test_trigger_param_clamps_on_load(self):
+        cfg = self._load({
+            "startup_delay_seconds": 999,
+            "per_role_random_percent": 3,
+            "auto_cooldown_seconds": -50,
+            "idle_minutes": 0,
+            "clicks_per_shuffle": 500,
+        })
+        self.assertEqual(cfg["startup_delay_seconds"], 60)
+        self.assertEqual(cfg["per_role_random_percent"], 10)
+        self.assertEqual(cfg["auto_cooldown_seconds"], 0)
+        self.assertEqual(cfg["idle_minutes"], 1)
+        self.assertEqual(cfg["clicks_per_shuffle"], 100)
+
+    def test_migration_runs_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "cursor-shuffle" / "settings.json"
+            cfg_path.parent.mkdir(parents=True)
+            cfg_path.write_text(json.dumps(
+                {"shuffle_mode": "per_click", "random_enabled": True}), encoding="utf-8")
+            loaded = load_settings_file(cfg_path)
+            self.assertTrue(loaded["triggers_migrated"])
+            # User then edits triggers directly; reload must keep them.
+            loaded["shuffle_triggers"] = ["schedule"]
+            cfg_path.write_text(json.dumps(loaded), encoding="utf-8")
+            self.assertEqual(load_settings_file(cfg_path)["shuffle_triggers"], ["schedule"])
+
+
+class TestConfigMigration(unittest.TestCase):
+    def test_legacy_settings_migrated_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            new_cfg = root / "cursor-shuffle" / "settings.json"
+            legacy_dir = root / "cursorpack-manager"
+            legacy_dir.mkdir(parents=True)
+            (legacy_dir / "settings.json").write_text(
+                json.dumps({"active_theme": "Demo", "size": 32}), encoding="utf-8"
+            )
+            self.assertTrue(migrate_legacy_config(new_cfg, config_root=root))
+            self.assertTrue(new_cfg.is_file())
+            # Idempotent: a newer user edit is never overwritten.
+            new_cfg.write_text(json.dumps({"active_theme": "Newer"}), encoding="utf-8")
+            self.assertFalse(migrate_legacy_config(new_cfg, config_root=root))
+            loaded = load_settings_file(new_cfg)
+            self.assertEqual(loaded["active_theme"], "Newer")
+            self.assertEqual(loaded["shuffle_mode"], "theme_bag")
+
+    def test_version_fast_path_without_display(self):
+        proc = subprocess.run(
+            [sys.executable, str(ROOT / "main.py"), "--version"],
+            capture_output=True, text=True, timeout=30,
+            env={**os.environ, "QT_QPA_PLATFORM": "offscreen"},
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.strip(), f"{APP_NAME} {APP_VERSION}")
+
+
+class TestWindowsCursorImport(unittest.TestCase):
+    def test_filename_mapping(self):
+        cases = {
+            "Arrow.cur": "default",
+            "Help.cur": "help",
+            "AppStarting.cur": "progress",
+            "Wait.ani": "wait",
+            "Crosshair.cur": "crosshair",
+            "IBeam.cur": "text",
+            "NWPen.cur": "pencil",
+            "No.cur": "not-allowed",
+            "Unavailable.cur": "not-allowed",
+            "SizeNS.cur": "size_ver",
+            "SizeWE.cur": "size_hor",
+            "SizeNWSE.cur": "size_fdiag",
+            "SizeNESW.cur": "size_bdiag",
+            "Move.cur": "fleur",
+            "UpArrow.cur": "up-arrow",
+            "Hand.cur": "pointer",
+            "random-other-file.cur": None,
+        }
+        for filename, expected in cases.items():
+            self.assertEqual(map_windows_filename(filename), expected, filename)
+
+    def test_install_inf_parsing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            inf = Path(tmp) / "install.inf"
+            inf.write_text(
+                '[Strings]\nS_NAME="Cool Theme"\nS_ARROW="Arrow.cur"\n'
+                '[Scheme]\n'
+                'HKLM,"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Control Panel\\Cursors\\Schemes","(Default)",0x00020000,"%S_NAME%"\n'
+                'HKLM,"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Control Panel\\Cursors\\Schemes","Arrow",0x00020000,"%S_ARROW%"\n'
+                'HKLM,"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Control Panel\\Cursors\\Schemes","Hand",0x00020000,"Hand.cur"\n',
+                encoding="utf-8",
+            )
+            name, roles = parse_install_inf(inf)
+            self.assertEqual(name, "Cool Theme")
+            self.assertEqual(roles, {"default": "Arrow.cur", "pointer": "Hand.cur"})
+
+    def test_ani_is_handed_to_win2xcur_and_output_validated(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "Wait.ani"
+            make_ani(src, frames=2)
+            fake = make_fake_win2xcur(root / "bin")
+            dest = root / "wait"
+            convert_with_win2xcur(src, dest, win2xcur_path=fake)
+            self.assertTrue(dest.read_bytes().startswith(b"Xcur"))
+            frames = parse_xcursor(dest, preferred_size=16)
+            self.assertEqual([(f[0].width(), f[1], f[2], f[3]) for f in frames],
+                             [(16, 2, 2, 100), (16, 5, 5, 200)])
+
+    def test_folder_zip_and_dedup_import(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "pack"
+            src.mkdir()
+            icons = root / "icons"
+            make_dib_cur(src / "Arrow.cur", xhot=1, yhot=2)
+            make_ani(src / "Wait.ani", frames=2)
+            make_dib_cur(src / "Hand.cur")
+            (src / "install.inf").write_text(
+                '[Strings]\nS_NAME="My Windows Theme"\nS_ARROW="Arrow.cur"\n'
+                '[Scheme]\n'
+                'HKLM,"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Control Panel\\Cursors\\Schemes","Arrow",0x00020000,"%S_ARROW%"\n',
+                encoding="utf-8",
+            )
+
+            fake = make_fake_win2xcur(root / "bin")
+            log = root / "win2xcur.log"
+            with patch.object(wc_module, "find_win2xcur", return_value=fake), \
+                    patch.dict(os.environ, {"FAKE_WIN2XCUR_LOG": str(log)}):
+                result = build_windows_theme(src, icons)
+            self.assertEqual(result.theme_id, "My-Windows-Theme")
+            self.assertEqual(set(result.roles_found), {"default", "wait", "pointer"})
+
+            cursors = result.theme_path / "cursors"
+            for role in CANONICAL_ROLES:
+                self.assertTrue((cursors / role).exists(), role)
+            self.assertTrue((cursors / "left_ptr").is_symlink())
+            self.assertEqual(os.readlink(cursors / "left_ptr"), "default")
+            info = load_theme_info(result.theme_path)
+            self.assertIsNotNone(info)
+            self.assertEqual(info["name"], "My Windows Theme")
+
+            # win2xcur was invoked once per mapped role file.
+            self.assertEqual(set(log.read_text().splitlines()), {"Arrow.cur", "Wait.ani", "Hand.cur"})
+            frames = parse_xcursor(cursors / "default", preferred_size=16)
+            self.assertEqual([(f[0].width(), f[1], f[2]) for f in frames], [(16, 1, 2)])
+            wait_frames = parse_xcursor(cursors / "wait", preferred_size=16)
+            self.assertEqual([(f[0].width(), f[3]) for f in wait_frames], [(16, 100), (16, 200)])
+            # Distinct source files landed in distinct roles (fake win2xcur
+            # encodes the input stem into the blue channel).
+            def first_pixel_blue(role: str) -> int:
+                img = parse_xcursor_images(cursors / role, 16)[0][0]
+                return bytes(img.constBits())[0]
+            self.assertEqual(first_pixel_blue("default"), _fake_color_blue("Arrow"))
+            self.assertEqual(first_pixel_blue("pointer"), _fake_color_blue("Hand"))
+
+            # ZIP import of the same pack gets a unique directory.
+            zip_path = root / "pack.zip"
+            with zipfile.ZipFile(zip_path, "w") as z:
+                for f in src.iterdir():
+                    z.write(f, f.name)
+            with patch.object(wc_module, "find_win2xcur", return_value=fake):
+                result2 = build_windows_theme(zip_path, icons)
+            self.assertEqual(result2.theme_id, "My-Windows-Theme-2")
+            self.assertTrue((result2.theme_path / "index.theme").is_file())
+
+    def test_install_inf_strings_section_at_bottom(self):
+        # Real-world INF layout: [Strings] comes AFTER the registry entries
+        # that reference %VAR%s. The parser must resolve them regardless.
+        with tempfile.TemporaryDirectory() as tmp:
+            inf = Path(tmp) / "install.inf"
+            inf.write_text(
+                '[Version]\nSignature="$CHICAGO$"\n'
+                '[*.Install]\n'
+                'HKLM,"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Control Panel\\Cursors\\Schemes","Arrow",0x00020000,"%S_ARROW%"\n'
+                'HKLM,"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Control Panel\\Cursors\\Schemes","Hand",0x00020000,"%S_HAND%"\n'
+                '[Strings]\nS_NAME="Bottom Strings Theme"\nS_ARROW="Arrow.cur"\nS_HAND="Hand.cur"\n',
+                encoding="utf-8",
+            )
+            name, roles = parse_install_inf(inf)
+            self.assertEqual(name, "Bottom Strings Theme")
+            self.assertEqual(roles, {"default": "Arrow.cur", "pointer": "Hand.cur"})
+
+    def test_import_rejects_zip_traversal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            evil = root / "evil.zip"
+            with zipfile.ZipFile(evil, "w") as z:
+                z.writestr("../escape.cur", b"junk")
+            fake = make_fake_win2xcur(root / "bin")
+            with patch.object(wc_module, "find_win2xcur", return_value=fake), \
+                    self.assertRaises(ValueError):
+                build_windows_theme(evil, root / "icons")
+
+
+class TestWin2xcurDetection(unittest.TestCase):
+    def test_search_order_which_then_local_bin_then_system(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_home = Path(tmp)
+            local_bin = fake_home / ".local" / "bin"
+            local_bin.mkdir(parents=True)
+            local_exe = make_fake_win2xcur(local_bin)
+            paths = win2xcur_search_paths()
+            # Explicit fallback order after $PATH (patched Path.home below):
+            self.assertEqual([p.name for p in paths], ["win2xcur"] * 3)
+            self.assertEqual(paths[1], Path("/usr/local/bin/win2xcur"))
+            self.assertEqual(paths[2], Path("/usr/bin/win2xcur"))
+
+            with patch.object(wc_module.Path, "home", return_value=fake_home), \
+                    patch.object(wc_module.shutil, "which", return_value=None):
+                self.assertEqual(find_win2xcur(), local_exe)
+            with patch.object(wc_module.Path, "home", return_value=fake_home), \
+                    patch.object(wc_module.shutil, "which", return_value="/custom/bin/win2xcur"):
+                self.assertEqual(find_win2xcur(), Path("/custom/bin/win2xcur"))
+            with patch.object(wc_module.Path, "home", return_value=Path(tmp) / "empty"), \
+                    patch.object(wc_module.shutil, "which", return_value=None):
+                # /usr/local/bin or /usr/bin may legitimately exist on the host;
+                # only assert the searched list when nothing is found.
+                found = find_win2xcur()
+                if found is not None:
+                    self.assertIn(found, [Path("/usr/local/bin/win2xcur"), Path("/usr/bin/win2xcur")])
+
+    def test_missing_win2xcur_raises_friendly_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "pack"
+            src.mkdir()
+            make_dib_cur(src / "Arrow.cur")
+            with patch.object(wc_module, "find_win2xcur", return_value=None):
+                with self.assertRaises(Win2xcurNotFoundError) as ctx:
+                    build_windows_theme(src, root / "icons")
+            message = str(ctx.exception)
+            self.assertIn(".local/bin/win2xcur", message)
+            self.assertIn("win2xcur", message)
+
+    def test_magickwand_failure_is_surfaced_even_though_win2xcur_exits_0(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "Arrow.cur"
+            make_dib_cur(src)
+            fake = make_fake_win2xcur(root / "bin")
+            with patch.dict(os.environ, {"FAKE_WIN2XCUR_FAIL_MAGICK": "1"}):
+                with self.assertRaises(Win2xcurConversionError) as ctx:
+                    convert_with_win2xcur(src, root / "default", win2xcur_path=fake)
+            message = str(ctx.exception)
+            self.assertIn("libMagickWand", message)
+            self.assertIn("ImageMagick", message)
+
+    def test_setup_commands_per_distro(self):
+        expectations = {"debian": "apt", "fedora": "dnf", "arch": "pacman"}
+        for distro_id, tool in expectations.items():
+            step1, step2 = WIN2XCUR_SETUP_COMMANDS[distro_id]
+            self.assertIn(tool, step1, distro_id)
+            self.assertIn("magick", step1.lower(), distro_id)
+            self.assertEqual(step2, "pipx install win2xcur")
+
+    def test_setup_dialog_commands_copy_and_recheck(self):
+        dialog = Win2xcurSetupDialog(None, Translator("en"))
+        self.assertIn("apt", dialog.step1_edit.toPlainText())
+        self.assertEqual(dialog.step2_edit.toPlainText(), "pipx install win2xcur")
+        # Switch distro -> commands update.
+        dialog.distro_combo.setCurrentIndex(dialog.distro_combo.findData("fedora"))
+        self.assertIn("dnf", dialog.step1_edit.toPlainText())
+        dialog.distro_combo.setCurrentIndex(dialog.distro_combo.findData("arch"))
+        self.assertIn("pacman", dialog.step1_edit.toPlainText())
+        # Copy button copies the visible command.
+        dialog._copy(dialog.step1_edit)
+        self.assertEqual(QApplication.clipboard().text(), dialog.step1_edit.toPlainText())
+        # Re-check with nothing installed -> stays locked, lists searched paths.
+        with patch.object(ui_module, "find_win2xcur", return_value=None):
+            self.assertFalse(dialog.recheck())
+            self.assertFalse(dialog.continue_btn.isEnabled())
+            self.assertIsNone(dialog.win2xcur_path)
+        # Re-check after "installing" -> unlocks without restarting the app.
+        with patch.object(ui_module, "find_win2xcur", return_value=Path("/home/u/.local/bin/win2xcur")):
+            self.assertTrue(dialog.recheck())
+            self.assertTrue(dialog.continue_btn.isEnabled())
+            self.assertEqual(dialog.win2xcur_path, Path("/home/u/.local/bin/win2xcur"))
+        dialog.close()
+
+
+class TestMixedThemeAndCursorFix(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_per_role_mixed_theme_materialises_assignments(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            themes = {}
+            for tid, byte in (("ThemeA", b"A"), ("ThemeB", b"B")):
+                folder = root / tid / "cursors"
+                folder.mkdir(parents=True)
+                (root / tid / "index.theme").write_text(f"[Icon Theme]\nName={tid}\n")
+                (folder / "default").write_bytes(byte * 4)
+                (folder / "pointer").write_bytes(byte * 3)
+                themes[tid] = root / tid
+            mixed_id, mixed_path = generate_mixed_cursor_theme(
+                themes, {"default": "ThemeB", "pointer": "ThemeA"}, root / "icons"
+            )
+            self.assertTrue(mixed_id.startswith("CursorShuffleMixed-"))
+            self.assertEqual((mixed_path / "cursors" / "default").read_bytes(), b"BBBB")
+            self.assertEqual((mixed_path / "cursors" / "pointer").read_bytes(), b"AAA")
+            self.assertTrue(load_theme_info(mixed_path)["customized"])
+            again_id, _ = generate_mixed_cursor_theme(
+                themes, {"default": "ThemeB", "pointer": "ThemeA"}, root / "icons"
+            )
+            self.assertEqual(again_id, mixed_id)
+
+    def test_checkerboard_scales_pixmap_and_hotspot_together(self):
+        canvas = CheckerboardCanvas(50)
+        canvas.resize(50, 50)
+        pix = QPixmap(100, 100)
+        pix.fill(Qt.GlobalColor.red)
+        canvas.set_cursor_frame(pix, 50, 25)
+        scaled, hx, hy = canvas._scaled_for_display()
+        self.assertEqual((scaled.width(), scaled.height()), (40, 40))
+        self.assertEqual((hx, hy), (20, 10))
+        # Not hovering: no native cursor must be installed.
+        self.assertFalse(canvas.testAttribute(Qt.WidgetAttribute.WA_SetCursor))
+        canvas.show()
+        self.app.processEvents()
+        QTest.mouseMove(canvas, QPoint(25, 25))
+        self.app.processEvents()
+        self.assertTrue(canvas.testAttribute(Qt.WidgetAttribute.WA_SetCursor))
+        self.assertEqual(canvas.cursor().hotSpot(), QPoint(20, 10))
+        self.assertEqual(canvas.cursor().pixmap().width(), 40)
+        canvas.close()
+
+    def test_preview_async_decode_populates_tiles(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            theme = Path(tmp) / "Demo"
+            cursors = theme / "cursors"
+            cursors.mkdir(parents=True)
+            (theme / "index.theme").write_text("[Icon Theme]\nName=Demo\n")
+            make_xcursor(cursors / "left_ptr", xhot=4, yhot=6)
+            preview = CursorPreviewWidget(Translator("en"), inherit_enabled=False)
+            preview.resize(500, 400)
+            preview.load_theme(theme, preferred_size=16)  # async by default
+            preview.show()
+            import time as _time
+            deadline = _time.time() + 3.0
+            ok = False
+            while _time.time() < deadline:
+                self.app.processEvents()
+                if preview._tiles and preview._tiles[0][0]._pixmap is not None \
+                        and not preview._tiles[0][0]._pixmap.isNull():
+                    ok = True
+                    break
+                _time.sleep(0.01)
+            self.assertTrue(ok, "async preview decode never populated the tile")
+            self.assertIn("16x16", preview._tiles[0][0].toolTip())
+            preview.close()
+
+    def test_thumbnail_cache_miss_returns_none_not_crash(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            theme = Path(tmp) / "ColdTheme"
+            cursors = theme / "cursors"
+            cursors.mkdir(parents=True)
+            (theme / "index.theme").write_text("[Icon Theme]\nName=Cold\n")
+            make_xcursor(cursors / "left_ptr")
+            self.assertIsNone(get_thumbnail_if_cached(theme, 24))
+
+    def test_thumbnail_prime_then_nonblocking_lookup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            theme = Path(tmp) / "Demo"
+            cursors = theme / "cursors"
+            cursors.mkdir(parents=True)
+            (theme / "index.theme").write_text("[Icon Theme]\nName=Demo\n")
+            make_xcursor(cursors / "left_ptr")
+            self.assertTrue(prime_thumbnail_cache(theme, 16))
+            icon = get_thumbnail_if_cached(theme, 16)
+            self.assertIsNotNone(icon)
+            self.assertFalse(icon.isNull())
+
+
+
+class TestBlzGuideAndVersion(unittest.TestCase):
+    def test_version_is_1_0_0(self):
+        self.assertEqual(APP_VERSION, "1.0.0")
+
+    def test_blz_guide_defaults_to_unseen(self):
+        self.assertFalse(default_settings()["blz_guide_seen"])
+
+    def test_blz_links_official_first_then_third_party(self):
+        urls = [url for _key, url in BLZ_DOWNLOAD_LINKS]
+        self.assertEqual(
+            urls,
+            [
+                "https://x.com/BLZ_pixel",
+                "https://www.pixiv.net/users/5180178",
+                "https://ko-fi.com/blz_404",
+                "https://vsthemes.org/en/user/BLZ/",
+            ],
+        )
+        keys = [key for key, _url in BLZ_DOWNLOAD_LINKS]
+        for key in BLZ_OFFICIAL_LINK_KEYS:
+            self.assertLess(keys.index(key), 2)  # official channels listed first
+
+    def test_blz_guide_dialog_builds_with_open_buttons(self):
+        from PySide6.QtWidgets import QPushButton
+
+        dialog = BlzGuideDialog(None, Translator("en"))
+        self.assertTrue(dialog.windowTitle())
+        self.assertNotIn("blz_guide", dialog.windowTitle())  # translated, not a raw key
+        buttons = dialog.findChildren(QPushButton)
+        # one Open button per link + the close button
+        self.assertGreaterEqual(len(buttons), len(BLZ_DOWNLOAD_LINKS) + 1)
+        dialog.close()
+        dialog.deleteLater()
+
+if __name__ == "__main__":
+    unittest.main()

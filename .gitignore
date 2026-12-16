@@ -21,7 +21,7 @@ develop-eggs/
 # PyInstaller spec files (generated ones)
 *.spec
 # Keep the project's own spec tracked
-!cursor-manager.spec
+!cursor-shuffle.spec
 
 # --- Testing, coverage & linters ---
 .pytest_cache/
@@ -43,10 +43,10 @@ repo/
 *.flatpakref
 
 # --- AppImage & PyInstaller artifacts ---
-# PyInstaller onedir output directory (matches spec name='cursor-manager')
-cursor-manager/
-# PyInstaller internal libs (inside onedir output; covered by cursor-manager/ but explicit is fine)
-cursor-manager/_internal/
+# PyInstaller onedir output directory (matches spec name='cursor-shuffle')
+cursor-shuffle/
+# PyInstaller internal libs (inside onedir output; covered by cursor-shuffle/ but explicit is fine)
+cursor-shuffle/_internal/
 # AppDir staging directories used in appimagetool workflow
 AppDir/
 cursor-appimage/
@@ -55,6 +55,7 @@ appimage/
 *.AppImage
 *.AppImage.zsync
 tools/appimagetool-*.AppImage
+tools/runtime-*
 squashfs-root/
 *.AppImage.home/
 *.AppImage.config/

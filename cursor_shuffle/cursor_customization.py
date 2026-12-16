@@ -12,7 +12,8 @@ from pathlib import Path
 from .archive_safe import validate_internal_symlinks
 from .xcursor import resolve_theme_inheritance_chain
 
-_MARKER_NAME = ".cursorpack-manager-custom-theme.json"
+_MARKER_NAME = ".cursor-shuffle-custom-theme.json"
+_LEGACY_MARKER_NAME = ".cursorpack-manager-custom-theme.json"
 
 
 def collect_cursor_files(theme_path: Path) -> dict[str, tuple[Path, str]]:
@@ -95,12 +96,14 @@ def generate_custom_cursor_theme(
 
     _backup_original_default(theme_id, cursor_files, backup_root)
 
-    custom_id = f"CursorPackManager-{hashlib.sha256(theme_id.encode()).hexdigest()[:12]}"
+    custom_id = f"CursorShuffle-{hashlib.sha256(theme_id.encode()).hexdigest()[:12]}"
     destination = themes_root / custom_id
     themes_root.mkdir(parents=True, exist_ok=True)
     if destination.is_symlink():
         raise ValueError(f"Refusing to replace symlink: {destination}")
     marker = destination / _MARKER_NAME
+    if not marker.is_file() and (destination / _LEGACY_MARKER_NAME).is_file():
+        marker = destination / _LEGACY_MARKER_NAME
     if destination.exists() and not marker.is_file():
         raise FileExistsError(f"Refusing to overwrite an unmanaged theme: {destination}")
     if marker.is_file():
@@ -110,7 +113,7 @@ def generate_custom_cursor_theme(
             raise ValueError(f"Invalid custom theme marker: {marker}") from exc
         if (
             not isinstance(metadata, dict)
-            or metadata.get("version") != 1
+            or metadata.get("version") not in (1, 2)
             or metadata.get("base_theme_id") != theme_id
         ):
             raise ValueError(f"Custom theme ID collision: {destination}")
@@ -127,12 +130,126 @@ def generate_custom_cursor_theme(
 
         (staging / "index.theme").write_text(
             "[Icon Theme]\n"
-            f"Name=Cursor Manager - {theme_id}\n"
+            f"Name=Cursor Shuffle - {theme_id}\n"
             f"Inherits={theme_id}\n",
             encoding="utf-8",
         )
         (staging / _MARKER_NAME).write_text(
             json.dumps({"version": 1, "base_theme_id": theme_id}, separators=(",", ":")) + "\n",
+            encoding="utf-8",
+        )
+
+        if destination.exists():
+            backup_path = themes_root / f".{custom_id}-old-{uuid.uuid4().hex}"
+            os.replace(destination, backup_path)
+        try:
+            os.replace(staging, destination)
+        except OSError:
+            if backup_path is not None:
+                os.replace(backup_path, destination)
+                backup_path = None
+            raise
+        if backup_path is not None:
+            shutil.rmtree(backup_path)
+    except (OSError, ValueError):
+        if staging.exists():
+            shutil.rmtree(staging)
+        raise
+
+    return custom_id, destination
+
+
+def generate_mixed_cursor_theme(
+    theme_paths_by_id: dict[str, Path],
+    role_assignments: dict[str, str],
+    themes_root: Path,
+    display_label: str = "Mixed",
+) -> tuple[str, Path]:
+    """Materialise a per-role mixed theme (``per_role`` shuffle mode).
+
+    ``role_assignments`` maps a cursor name (usually a canonical role such as
+    ``default``/``pointer``/``text``) to the theme id it should be taken from.
+    Every cursor name present in any source theme is copied into the result;
+    assigned names come from their assigned theme when available there.
+    The mixed theme is fully self-contained (no Inherits= back to a single
+    base), so later edits to a source theme do not silently change it.
+    """
+    if not theme_paths_by_id:
+        raise ValueError("No source themes available for a mixed cursor theme.")
+    for role, source_id in role_assignments.items():
+        if source_id not in theme_paths_by_id:
+            raise ValueError(f"Unknown source theme for role {role!r}: {source_id!r}")
+
+    # Union of cursor files across sources; first source wins for unassigned names.
+    files_by_theme: dict[str, dict[str, tuple[Path, str]]] = {
+        tid: collect_cursor_files(path) for tid, path in theme_paths_by_id.items()
+    }
+    if not any(files_by_theme.values()):
+        raise ValueError("No cursor files found in the source themes.")
+
+    signature_src = json.dumps(
+        {
+            "assignments": dict(sorted(role_assignments.items())),
+            "sources": sorted(theme_paths_by_id),
+        },
+        separators=(",", ":"),
+    )
+    custom_id = f"CursorShuffleMixed-{hashlib.sha256(signature_src.encode()).hexdigest()[:12]}"
+    destination = themes_root / custom_id
+    themes_root.mkdir(parents=True, exist_ok=True)
+    if destination.is_symlink():
+        raise ValueError(f"Refusing to replace symlink: {destination}")
+
+    marker = destination / _MARKER_NAME
+    if not marker.is_file() and (destination / _LEGACY_MARKER_NAME).is_file():
+        marker = destination / _LEGACY_MARKER_NAME
+    if destination.exists() and not marker.is_file():
+        raise FileExistsError(f"Refusing to overwrite an unmanaged theme: {destination}")
+    if marker.is_file():
+        try:
+            metadata = json.loads(marker.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ValueError(f"Invalid custom theme marker: {marker}") from exc
+        if not isinstance(metadata, dict) or metadata.get("version") != 2:
+            raise ValueError(f"Custom theme ID collision: {destination}")
+        return custom_id, destination  # identical mix already materialised
+
+    staging = Path(tempfile.mkdtemp(prefix=f".{custom_id}-", dir=themes_root))
+    backup_path: Path | None = None
+    try:
+        cursors_dir = staging / "cursors"
+        cursors_dir.mkdir()
+        written: set[str] = set()
+        # Assigned roles first, from their chosen source theme.
+        for role, source_id in role_assignments.items():
+            entry = files_by_theme.get(source_id, {}).get(role)
+            if entry is not None:
+                shutil.copyfile(entry[0], cursors_dir / role)
+                written.add(role)
+        # Then every remaining cursor name from any source (stable order).
+        for source_id in sorted(files_by_theme):
+            for name, (source_path, _src) in sorted(files_by_theme[source_id].items()):
+                if name not in written:
+                    shutil.copyfile(source_path, cursors_dir / name)
+                    written.add(name)
+
+        (staging / "index.theme").write_text(
+            "[Icon Theme]\n"
+            f"Name=Cursor Shuffle - {display_label}\n"
+            "Comment=Per-role mixed theme generated by Cursor Shuffle\n",
+            encoding="utf-8",
+        )
+        (staging / _MARKER_NAME).write_text(
+            json.dumps(
+                {
+                    "version": 2,
+                    "base_theme_id": "mixed",
+                    "assignments": dict(sorted(role_assignments.items())),
+                    "sources": sorted(theme_paths_by_id),
+                },
+                separators=(",", ":"),
+            )
+            + "\n",
             encoding="utf-8",
         )
 

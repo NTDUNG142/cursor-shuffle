@@ -1,8 +1,19 @@
-"""Binary Xcursor parser, mtime thumbnail cache, theme scanner & Inherits= resolver."""
+"""Binary Xcursor parser, caches, theme scanner & Inherits= resolver.
+
+Threading contract (Cursor Shuffle 2.0 performance work):
+* :func:`parse_xcursor_images` returns ``QImage`` frames and is safe to run on
+  worker threads (each call owns its images).
+* :func:`parse_xcursor` (legacy API) additionally wraps frames in ``QPixmap``
+  and must therefore only be called from the GUI thread.
+* Thumbnail/frame caches are guarded by a lock; the QIcon cache itself is
+  only populated on the GUI thread via :func:`get_thumbnail_if_cached`.
+"""
 from __future__ import annotations
 
 import os
 import struct
+import threading
+from collections import OrderedDict
 from pathlib import Path
 
 from PySide6.QtGui import QIcon, QImage, QPixmap
@@ -16,6 +27,12 @@ else:
     XDG_DATA_HOME = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local" / "share")
     LOCAL_SHARE_THEMES = XDG_DATA_HOME / "icons"
 USER_THEMES = LOCAL_SHARE_THEMES
+
+# Custom-theme markers: current name first, legacy Cursor Manager name second.
+CUSTOM_THEME_MARKERS = (
+    ".cursor-shuffle-custom-theme.json",
+    ".cursorpack-manager-custom-theme.json",
+)
 
 
 def get_user_theme_dirs() -> tuple[Path, ...]:
@@ -31,20 +48,29 @@ def get_system_theme_dirs() -> tuple[Path, ...]:
     return (Path("/usr/share/icons"), Path("/usr/local/share/icons"))
 
 
+_CACHE_LOCK = threading.Lock()
 _THUMBNAIL_CACHE: dict[tuple[str, int, int], QIcon] = {}
+_THUMBNAIL_IMAGE_CACHE: OrderedDict[tuple[str, int, int], QImage] = OrderedDict()
+_FRAME_CACHE: OrderedDict[str, list[tuple[QImage, int, int, int]]] = OrderedDict()
+_THUMBNAIL_LIMIT = 256
+_FRAME_CACHE_LIMIT = 384
 
 
-
-
-def parse_xcursor(cursor_path: Path, preferred_size: int = 32) -> list[tuple[QPixmap, int, int, int]]:
-    """Parse Xcursor cursor file into list of (QPixmap, xhot, yhot, delay_ms)."""
+def _image_frame_key(cursor_path: Path, preferred_size: int) -> str | None:
     try:
-        with open(cursor_path, "rb") as f:
-            magic = f.read(4)
+        st = cursor_path.stat()
     except OSError:
-        return []
+        return None
+    return f"{cursor_path}|{st.st_mtime_ns}|{st.st_size}|{preferred_size}"
 
 
+def parse_xcursor_images(
+    cursor_path: Path, preferred_size: int = 32, max_frames: int = 32
+) -> list[tuple[QImage, int, int, int]]:
+    """Parse an Xcursor file into ``(QImage, xhot, yhot, delay_ms)`` frames.
+
+    Safe to call from worker threads: no QPixmap is created here.
+    """
     try:
         with open(cursor_path, "rb") as f:
             header = f.read(16)
@@ -72,8 +98,8 @@ def parse_xcursor(cursor_path: Path, preferred_size: int = 32) -> list[tuple[QPi
             best_size = min(sizes, key=lambda s: (abs(s - preferred_size), -s))
             selected_positions = [pos for s, pos in img_entries if s == best_size]
 
-            frames: list[tuple[QPixmap, int, int, int]] = []
-            for pos in selected_positions[:32]:
+            frames: list[tuple[QImage, int, int, int]] = []
+            for pos in selected_positions[:max_frames]:
                 f.seek(pos)
                 chunk_hdr = f.read(36)
                 if len(chunk_hdr) < 36:
@@ -104,34 +130,124 @@ def parse_xcursor(cursor_path: Path, preferred_size: int = 32) -> list[tuple[QPi
                     width * 4,
                     QImage.Format.Format_ARGB32_Premultiplied,
                 ).copy()
-                pix = QPixmap.fromImage(img)
-                pix.setDevicePixelRatio(1.0)
-                if not pix.isNull():
-                    frames.append((pix, int(xhot), int(yhot), max(25, int(delay) or 60)))
+                frames.append((img, int(xhot), int(yhot), max(25, int(delay) or 60)))
             return frames
     except OSError:
         return []
 
 
-def get_cached_thumbnail(theme_path: Path, size: int = 24) -> QIcon:
-    """Return cached QIcon for theme's primary pointer cursor keyed by (path, mtime_ns, size)."""
+def get_cached_xcursor_images(
+    cursor_path: Path, preferred_size: int = 32
+) -> list[tuple[QImage, int, int, int]]:
+    """LRU-cached variant of :func:`parse_xcursor_images` (thread-safe)."""
+    key = _image_frame_key(cursor_path, preferred_size)
+    if key is not None:
+        with _CACHE_LOCK:
+            hit = _FRAME_CACHE.get(key)
+            if hit is not None:
+                _FRAME_CACHE.move_to_end(key)
+                return list(hit)
+    frames = parse_xcursor_images(cursor_path, preferred_size)
+    if key is not None and frames:
+        with _CACHE_LOCK:
+            _FRAME_CACHE[key] = frames
+            _FRAME_CACHE.move_to_end(key)
+            while len(_FRAME_CACHE) > _FRAME_CACHE_LIMIT:
+                _FRAME_CACHE.popitem(last=False)
+    return frames
+
+
+def clear_xcursor_caches() -> None:
+    with _CACHE_LOCK:
+        _FRAME_CACHE.clear()
+        _THUMBNAIL_IMAGE_CACHE.clear()
+        _THUMBNAIL_CACHE.clear()
+
+
+def parse_xcursor(cursor_path: Path, preferred_size: int = 32) -> list[tuple[QPixmap, int, int, int]]:
+    """Parse Xcursor into QPixmap frames. GUI thread only (creates QPixmaps)."""
+    frames: list[tuple[QPixmap, int, int, int]] = []
+    for img, xhot, yhot, delay in get_cached_xcursor_images(cursor_path, preferred_size):
+        pix = QPixmap.fromImage(img)
+        pix.setDevicePixelRatio(1.0)
+        if not pix.isNull():
+            frames.append((pix, xhot, yhot, delay))
+    return frames
+
+
+def _thumbnail_source(theme_path: Path) -> Path | None:
     for name in ("left_ptr", "default", "arrow"):
         cfile = theme_path / "cursors" / name
         try:
-            if not cfile.is_file():
-                continue
-            mtime_ns = cfile.stat().st_mtime_ns
-            key = (str(cfile), mtime_ns, size)
-            cached = _THUMBNAIL_CACHE.get(key)
-            if cached is not None:
-                return cached
-            frames = parse_xcursor(cfile, size)
-            if frames:
-                icon = QIcon(frames[0][0])
-                _THUMBNAIL_CACHE[key] = icon
-                return icon
+            if cfile.is_file():
+                return cfile
         except OSError:
             continue
+    return None
+
+
+def prime_thumbnail_cache(theme_path: Path, size: int = 24) -> bool:
+    """Decode a theme's pointer thumbnail into the QImage cache. Worker-safe."""
+    cfile = _thumbnail_source(theme_path)
+    if cfile is None:
+        return False
+    try:
+        mtime_ns = cfile.stat().st_mtime_ns
+    except OSError:
+        return False
+    key = (str(cfile), mtime_ns, size)
+    with _CACHE_LOCK:
+        if key in _THUMBNAIL_IMAGE_CACHE or key in _THUMBNAIL_CACHE:
+            return True
+    frames = get_cached_xcursor_images(cfile, size)
+    if not frames:
+        return False
+    with _CACHE_LOCK:
+        _THUMBNAIL_IMAGE_CACHE[key] = frames[0][0]
+        _THUMBNAIL_IMAGE_CACHE.move_to_end(key)
+        while len(_THUMBNAIL_IMAGE_CACHE) > _THUMBNAIL_LIMIT:
+            _THUMBNAIL_IMAGE_CACHE.popitem(last=False)
+    return True
+
+
+def get_thumbnail_if_cached(theme_path: Path, size: int = 24) -> QIcon | None:
+    """Non-blocking thumbnail lookup for paint paths. None = not decoded yet."""
+    cfile = _thumbnail_source(theme_path)
+    if cfile is None:
+        return None
+    try:
+        mtime_ns = cfile.stat().st_mtime_ns
+    except OSError:
+        return None
+    key = (str(cfile), mtime_ns, size)
+    with _CACHE_LOCK:
+        icon = _THUMBNAIL_CACHE.get(key)
+        if icon is not None:
+            return icon
+        image = _THUMBNAIL_IMAGE_CACHE.get(key)
+        if image is not None:
+            _THUMBNAIL_IMAGE_CACHE.move_to_end(key)
+    if image is None:
+        return None  # cache miss: caller paints a placeholder / primes async
+    pix = QPixmap.fromImage(image)  # GUI thread (paint): safe
+    pix.setDevicePixelRatio(1.0)
+    icon = QIcon(pix)
+    with _CACHE_LOCK:
+        _THUMBNAIL_CACHE[key] = icon
+        while len(_THUMBNAIL_CACHE) > _THUMBNAIL_LIMIT:
+            _THUMBNAIL_CACHE.pop(next(iter(_THUMBNAIL_CACHE)))
+    return icon
+
+
+def get_cached_thumbnail(theme_path: Path, size: int = 24) -> QIcon:
+    """Blocking thumbnail (GUI thread). Prefer the non-blocking pair in paint code."""
+    cached = get_thumbnail_if_cached(theme_path, size)
+    if cached is not None:
+        return cached
+    if prime_thumbnail_cache(theme_path, size):
+        cached = get_thumbnail_if_cached(theme_path, size)
+        if cached is not None:
+            return cached
     return QIcon()
 
 
@@ -163,7 +279,14 @@ def load_theme_info(path: Path) -> dict | None:
         pass
 
     try:
-        count = sum(1 for p in cursors_dir.iterdir() if p.is_file())
+        count = 0
+        with os.scandir(cursors_dir) as it:
+            for entry in it:
+                try:
+                    if entry.is_file():
+                        count += 1
+                except OSError:
+                    continue
     except OSError:
         count = 0
 
@@ -176,7 +299,7 @@ def load_theme_info(path: Path) -> dict | None:
         "path": str(path),
         "count": count,
         "user": is_user,
-        "customized": (path / ".cursorpack-manager-custom-theme.json").is_file(),
+        "customized": any((path / marker).is_file() for marker in CUSTOM_THEME_MARKERS),
     }
 
 

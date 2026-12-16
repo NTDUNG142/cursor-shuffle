@@ -1,4 +1,4 @@
-"""Headless unit tests for Cursor Manager."""
+"""Headless unit tests for Cursor Shuffle."""
 from __future__ import annotations
 
 import io
@@ -22,29 +22,29 @@ from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QListWidget, QListWidgetItem
 
-from cursorpack_manager.archive_safe import (
+from cursor_shuffle.archive_safe import (
     export_theme_zip,
     extract_themes_safely,
     validate_internal_symlinks,
 )
-from cursorpack_manager.cursor_customization import generate_custom_cursor_theme
-from cursorpack_manager.i18n import Translator
-from cursorpack_manager.gnome_cursor_theme import ensure_scalable_cursor_theme
-from cursorpack_manager.platform_backend import apply_theme, run as run_platform_command
-from cursorpack_manager import ui as ui_module
-from cursorpack_manager.randomizer import (
+from cursor_shuffle.cursor_customization import generate_custom_cursor_theme
+from cursor_shuffle.i18n import Translator
+from cursor_shuffle.gnome_cursor_theme import ensure_scalable_cursor_theme
+from cursor_shuffle.platform_backend import apply_theme, run as run_platform_command
+from cursor_shuffle import ui as ui_module
+from cursor_shuffle.randomizer import (
     compute_next_random,
     default_settings,
     load_settings_file,
     save_settings_file,
 )
-from cursorpack_manager.ui import (
+from cursor_shuffle.ui import (
     CursorPreviewWidget,
     MainWindow,
     ThemeItemDelegate,
     ThemeLibraryList,
 )
-from cursorpack_manager.xcursor import (
+from cursor_shuffle.xcursor import (
     get_system_theme_dirs,
     get_user_theme_dirs,
     load_theme_info,
@@ -65,7 +65,7 @@ def make_synthetic_xcursor(path: Path, size: int = 16) -> None:
 
 
 
-class TestCursorPackManager(unittest.TestCase):
+class TestCursorShuffle(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.app = QApplication.instance() or QApplication([])
@@ -129,7 +129,7 @@ class TestCursorPackManager(unittest.TestCase):
 
             preview = CursorPreviewWidget(Translator("en"), inherit_enabled=False)
             preview.resize(500, 400)
-            preview.load_theme(theme, preferred_size=16)
+            preview.load_theme(theme, preferred_size=16, blocking=True)
             preview.show()
             self.app.processEvents()
 
@@ -168,7 +168,7 @@ class TestCursorPackManager(unittest.TestCase):
             preview = CursorPreviewWidget(Translator("en"), inherit_enabled=False)
             changes: list[tuple[str, str]] = []
             preview.mappingChanged.connect(lambda target, source: changes.append((target, source)))
-            preview.load_theme(theme, preferred_size=16)
+            preview.load_theme(theme, preferred_size=16, blocking=True)
             self.assertTrue(preview.default_btn.isEnabled())
             preview.target_selector.setCurrentIndex(preview.target_selector.findData("default"))
             preview.source_selector.setCurrentIndex(preview.source_selector.findData("pointer"))
@@ -221,7 +221,7 @@ class TestCursorPackManager(unittest.TestCase):
                 root / "backups",
             )
 
-            self.assertTrue(custom_id.startswith("CursorPackManager-"))
+            self.assertTrue(custom_id.startswith("CursorShuffle-"))
             self.assertEqual((custom_path / "cursors" / "default").read_bytes(), replacement)
             self.assertEqual((custom_path / "cursors" / "left_ptr").read_bytes(), replacement)
             self.assertEqual((cursors / "default").read_bytes(), original_default)
@@ -307,7 +307,7 @@ class TestCursorPackManager(unittest.TestCase):
                     window.apply_selected()
 
                     custom_id = applied_ids[-1]
-                    self.assertTrue(custom_id.startswith("CursorPackManager-"))
+                    self.assertTrue(custom_id.startswith("CursorShuffle-"))
                     self.assertEqual(window.current_id, custom_id)
                     self.assertEqual(
                         (root / "icons" / custom_id / "cursors" / "default").read_bytes(),
@@ -352,10 +352,10 @@ class TestCursorPackManager(unittest.TestCase):
             self.assertTrue(QSvgRenderer(str(svg_path)).isValid())
             self.assertEqual(source.read_bytes(), original_bytes)
 
-            marker = (generated / ".cursorpack-manager-generated.json").read_text()
+            marker = (generated / ".cursor-shuffle-generated.json").read_text()
             cached_ok, cached_message = ensure_scalable_cursor_theme(theme, "Demo", 16, root / "data")
             self.assertTrue(cached_ok, cached_message)
-            self.assertEqual((generated / ".cursorpack-manager-generated.json").read_text(), marker)
+            self.assertEqual((generated / ".cursor-shuffle-generated.json").read_text(), marker)
 
     def test_scalable_cursor_compatibility_preserves_existing_theme_assets(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -402,20 +402,20 @@ class TestCursorPackManager(unittest.TestCase):
                 return True, ""
 
             with (
-                patch("cursorpack_manager.platform_backend.desktop_environment", return_value="gnome"),
+                patch("cursor_shuffle.platform_backend.desktop_environment", return_value="gnome"),
                 patch(
-                    "cursorpack_manager.platform_backend.scan_themes",
+                    "cursor_shuffle.platform_backend.scan_themes",
                     return_value=[{"id": "Demo", "path": str(theme)}],
                 ),
-                patch("cursorpack_manager.platform_backend.HOME", root),
-                patch("cursorpack_manager.platform_backend.XDG_CONFIG_HOME", config_home),
-                patch("cursorpack_manager.platform_backend.XDG_DATA_HOME", data_home),
-                patch("cursorpack_manager.platform_backend.LOCAL_SHARE_THEMES", data_home / "icons"),
-                patch("cursorpack_manager.xcursor.IS_FLATPAK", True),
-                patch("cursorpack_manager.xcursor.USER_THEMES", data_home / "icons"),
-                patch("cursorpack_manager.xcursor.LOCAL_SHARE_THEMES", data_home / "icons"),
-                patch("cursorpack_manager.platform_backend.shutil.which", return_value=None),
-                patch("cursorpack_manager.platform_backend.run", side_effect=fake_run),
+                patch("cursor_shuffle.platform_backend.HOME", root),
+                patch("cursor_shuffle.platform_backend.XDG_CONFIG_HOME", config_home),
+                patch("cursor_shuffle.platform_backend.XDG_DATA_HOME", data_home),
+                patch("cursor_shuffle.platform_backend.LOCAL_SHARE_THEMES", data_home / "icons"),
+                patch("cursor_shuffle.xcursor.IS_FLATPAK", True),
+                patch("cursor_shuffle.xcursor.USER_THEMES", data_home / "icons"),
+                patch("cursor_shuffle.xcursor.LOCAL_SHARE_THEMES", data_home / "icons"),
+                patch("cursor_shuffle.platform_backend.shutil.which", return_value=None),
+                patch("cursor_shuffle.platform_backend.run", side_effect=fake_run),
             ):
                 ok, errors = apply_theme("Demo", 16)
 
@@ -432,7 +432,7 @@ class TestCursorPackManager(unittest.TestCase):
 
             preview = CursorPreviewWidget(Translator("en"), inherit_enabled=False)
             preview.resize(500, 400)
-            preview.load_theme(theme, preferred_size=16)
+            preview.load_theme(theme, preferred_size=16, blocking=True)
             preview.show()
             self.app.processEvents()
 
@@ -520,7 +520,7 @@ class TestCursorPackManager(unittest.TestCase):
                 validate_internal_symlinks(theme_link)
 
     def test_flatpak_theme_dirs_only_include_host_icons(self) -> None:
-        with patch("cursorpack_manager.xcursor.IS_FLATPAK", True):
+        with patch("cursor_shuffle.xcursor.IS_FLATPAK", True):
             self.assertEqual(
                 get_system_theme_dirs(),
                 (Path("/run/host/usr/share/icons"), Path("/run/host/usr/local/share/icons")),
@@ -533,11 +533,11 @@ class TestCursorPackManager(unittest.TestCase):
             (theme / "cursors").mkdir(parents=True)
             (theme / "index.theme").write_text("[Icon Theme]\nName=Demo\n")
             with (
-                patch("cursorpack_manager.xcursor.IS_FLATPAK", True),
-                patch("cursorpack_manager.xcursor.USER_THEMES", icons_dir),
-                patch("cursorpack_manager.xcursor.LOCAL_SHARE_THEMES", icons_dir),
-                patch("cursorpack_manager.xcursor.LEGACY_USER_THEMES", Path(tmp) / ".icons"),
-                patch("cursorpack_manager.xcursor.get_system_theme_dirs", return_value=()),
+                patch("cursor_shuffle.xcursor.IS_FLATPAK", True),
+                patch("cursor_shuffle.xcursor.USER_THEMES", icons_dir),
+                patch("cursor_shuffle.xcursor.LOCAL_SHARE_THEMES", icons_dir),
+                patch("cursor_shuffle.xcursor.LEGACY_USER_THEMES", Path(tmp) / ".icons"),
+                patch("cursor_shuffle.xcursor.get_system_theme_dirs", return_value=()),
             ):
                 self.assertEqual(get_user_theme_dirs(), (icons_dir,))
                 themes = scan_themes()
@@ -547,9 +547,9 @@ class TestCursorPackManager(unittest.TestCase):
 
     def test_flatpak_gsettings_uses_host_dconf_config(self) -> None:
         with (
-            patch("cursorpack_manager.platform_backend.IS_FLATPAK", True),
-            patch("cursorpack_manager.platform_backend.Path.is_file", return_value=True),
-            patch("cursorpack_manager.platform_backend.subprocess.run") as subprocess_run,
+            patch("cursor_shuffle.platform_backend.IS_FLATPAK", True),
+            patch("cursor_shuffle.platform_backend.Path.is_file", return_value=True),
+            patch("cursor_shuffle.platform_backend.subprocess.run") as subprocess_run,
         ):
             subprocess_run.return_value = SimpleNamespace(returncode=0, stdout="", stderr="")
             self.assertEqual(
@@ -586,7 +586,7 @@ class TestCursorPackManager(unittest.TestCase):
                 member.size = len(payload)
                 tar.addfile(member, io.BytesIO(payload))
 
-            with patch("cursorpack_manager.archive_safe.tarfile.data_filter", None, create=True):
+            with patch("cursor_shuffle.archive_safe.tarfile.data_filter", None, create=True):
                 with self.assertRaises(ValueError):
                     extract_themes_safely(archive, tmp_p / "stage")
             self.assertFalse(outside.exists())

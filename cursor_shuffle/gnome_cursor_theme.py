@@ -14,7 +14,8 @@ from PySide6.QtCore import QBuffer, QIODevice
 
 from .xcursor import parse_xcursor, resolve_theme_inheritance_chain
 
-_MARKER_NAME = ".cursorpack-manager-generated.json"
+_MARKER_NAME = ".cursor-shuffle-generated.json"
+_LEGACY_MARKER_NAME = ".cursorpack-manager-generated.json"
 
 
 def _cursor_files(theme_path: Path) -> dict[str, Path]:
@@ -89,6 +90,8 @@ def ensure_scalable_cursor_theme(
             return False, f"Refusing to replace symlink: {destination}"
         if destination.exists():
             marker = destination / _MARKER_NAME
+            if not marker.is_file() and (destination / _LEGACY_MARKER_NAME).is_file():
+                marker = destination / _LEGACY_MARKER_NAME
             if not marker.is_file():
                 return True, "Existing scalable cursor assets were preserved."
             saved = json.loads(marker.read_text(encoding="utf-8"))

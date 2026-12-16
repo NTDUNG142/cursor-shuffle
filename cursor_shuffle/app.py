@@ -1,0 +1,251 @@
+"""CLI & single-instance GUI bootstrap for Cursor Shuffle.
+
+Startup is intentionally lazy: ``--version`` (and friends handled without a
+display) answers before PySide6/Qt is ever imported, keeping cold starts and
+scripted calls fast. The heavy Qt imports only happen once we know a GUI (or
+a Qt-backed headless operation) is actually required.
+"""
+from __future__ import annotations
+
+import json
+import sys
+import time
+
+from . import APP_ID, APP_NAME, APP_SLUG, APP_VERSION
+from .randomizer import (
+    LEGACY_MODE_TO_TRIGGERS,
+    TRIGGER_IDS,
+    load_settings_file,
+    plan_shuffle,
+    record_shuffle_outcome,
+    sanitize_pinned_roles,
+    sanitize_triggers,
+    save_settings_file,
+)
+
+
+def run_headless_cli(args: list[str]) -> int:
+    """Handle CLI flags without showing the window.
+
+    Flags: ``--version/-v``, ``--status``, ``--random`` (respecting the
+    clicks trigger), ``--shuffle-force``, ``--apply <id>``, ``--size <px>``,
+    ``--list-triggers``, ``--set-triggers <id,id,...>``,
+    ``--set-mode <legacy-mode-id>`` (compat shim), ``--background`` (GUI only).
+    Returns -1 when the arguments mean "start the GUI".
+    """
+    # Fast path: no Qt import at all for --version.
+    if "--version" in args or "-v" in args:
+        print(f"{APP_NAME} {APP_VERSION}")
+        return 0
+
+    if "--status" in args:
+        from .platform_backend import send_ipc_command  # lazy Qt import
+
+        sent, resp = send_ipc_command("STATUS")
+        if sent:
+            print(resp)
+            return 0
+        settings = load_settings_file()
+        out = {
+            "app": APP_SLUG,
+            "version": APP_VERSION,
+            "active_theme": settings.get("active_theme", ""),
+            "size": int(settings.get("size", 24)),
+            "shuffle_bag_remaining": len(settings.get("shuffle_bag", [])),
+            "random_enabled": bool(settings.get("random_enabled", False)),
+            "triggers": sanitize_triggers(settings.get("shuffle_triggers")),
+            "pinned_roles": sanitize_pinned_roles(settings.get("pinned_roles")),
+            "click_counter": int(settings.get("shuffle_click_counter", 0) or 0),
+            "clicks_per_shuffle": int(settings.get("clicks_per_shuffle", 5) or 5),
+        }
+        print(json.dumps(out, ensure_ascii=False))
+        return 0
+
+    if "--list-triggers" in args:
+        print(",".join(TRIGGER_IDS))
+        return 0
+
+    if "--set-triggers" in args:
+        idx = args.index("--set-triggers")
+        if idx + 1 >= len(args):
+            print(f"Missing trigger list after --set-triggers (valid: {', '.join(TRIGGER_IDS)})",
+                  file=sys.stderr)
+            return 2
+        wanted = sanitize_triggers(
+            [part.strip() for part in args[idx + 1].split(",") if part.strip()]
+        )
+        if "," in args[idx + 1] and not wanted:
+            print(f"Unknown trigger(s) {args[idx + 1]!r} (valid: {', '.join(TRIGGER_IDS)})",
+                  file=sys.stderr)
+            return 2
+        from .platform_backend import send_ipc_command
+
+        sent, resp = send_ipc_command("SETTRIGGERS:" + ",".join(wanted))
+        if sent:
+            print(resp)
+            return 0
+        settings = load_settings_file()
+        settings["shuffle_triggers"] = wanted
+        settings["random_enabled"] = "timer" in wanted
+        settings["random_on_start"] = "startup" in wanted
+        save_settings_file(settings)
+        print("TRIGGERS:" + ",".join(wanted))
+        return 0
+
+    if "--set-mode" in args:
+        # Legacy 2.0 compat shim: old mode ids map onto trigger situations.
+        idx = args.index("--set-mode")
+        if idx + 1 >= len(args):
+            print(f"Missing shuffle mode id after --set-mode (valid: {', '.join(LEGACY_MODE_TO_TRIGGERS)})",
+                  file=sys.stderr)
+            return 2
+        mode_id = args[idx + 1].strip()
+        mapped = LEGACY_MODE_TO_TRIGGERS.get(mode_id)
+        if mapped is None:
+            print(f"Unknown shuffle mode {mode_id!r} (valid: {', '.join(LEGACY_MODE_TO_TRIGGERS)})",
+                  file=sys.stderr)
+            return 2
+        from .platform_backend import send_ipc_command
+
+        sent, resp = send_ipc_command(f"SETMODE:{mode_id}")
+        if sent:
+            print(resp)
+            return 0
+        settings = load_settings_file()
+        settings["shuffle_triggers"] = list(mapped)
+        settings["random_enabled"] = "timer" in mapped
+        settings["shuffle_click_counter"] = 0
+        settings["shuffle_bag"] = []
+        save_settings_file(settings)
+        print("TRIGGERS:" + ",".join(mapped))
+        return 0
+
+    if "--size" in args:
+        idx = args.index("--size")
+        if idx + 1 >= len(args) or not args[idx + 1].isdigit():
+            print("Missing integer size (16-64) after --size", file=sys.stderr)
+            return 2
+        size_val = max(16, min(64, int(args[idx + 1])))
+        from .platform_backend import send_ipc_command
+
+        sent, resp = send_ipc_command(f"SIZE:{size_val}")
+        if sent:
+            print(resp)
+            return 0
+        from .platform_backend import apply_theme
+
+        settings = load_settings_file()
+        tid = settings.get("active_theme", "")
+        if tid:
+            apply_theme(tid, size_val)
+        settings["size"] = size_val
+        save_settings_file(settings)
+        print(f"SIZE:{size_val}")
+        return 0
+
+    force = "--shuffle-force" in args
+    if "--random" in args or force:
+        from .platform_backend import send_ipc_command
+
+        sent, resp = send_ipc_command("RANDOM_FORCE" if force else "RANDOM")
+        if sent:
+            print(resp)
+            return 0
+        from .platform_backend import apply_theme
+        from .xcursor import scan_themes
+
+        settings = load_settings_file()
+        themes = scan_themes()
+        plan = plan_shuffle(themes, settings, trigger="manual" if not force else "force")
+        if not plan["pool_size"]:
+            settings["shuffle_click_counter"] = plan["click_counter"]
+            save_settings_file(settings)
+            print("NO_THEMES", file=sys.stderr)
+            return 1
+        if not plan["triggered"] or not plan.get("choice"):
+            settings["shuffle_click_counter"] = plan["click_counter"]
+            save_settings_file(settings)
+            print(f"COUNTED:{plan['click_counter']}/{plan['clicks_needed']}")
+            return 0
+        if plan.get("role_assignments"):
+            print("PER_ROLE_REQUIRES_GUI", file=sys.stderr)
+            return 1
+        choice = plan["choice"]
+        size = int(settings.get("size", 24))
+        apply_theme(choice["id"], size)
+        settings["active_theme"] = choice["id"]
+        settings["shuffle_bag"] = plan["shuffle_bag"]
+        settings["role_bags"] = plan["role_bags"]
+        settings["shuffle_click_counter"] = plan["click_counter"]
+        settings["last_random_at"] = time.time()
+        record_shuffle_outcome(settings, choice["id"])
+        save_settings_file(settings)
+        print(f"APPLIED:{choice['id']}")
+        return 0
+
+    if "--apply" in args:
+        idx = args.index("--apply")
+        if idx + 1 >= len(args):
+            print("Missing theme ID after --apply", file=sys.stderr)
+            return 2
+        tid = args[idx + 1]
+        from .platform_backend import send_ipc_command
+
+        sent, resp = send_ipc_command(f"APPLY:{tid}")
+        if sent:
+            print(resp)
+            return 0
+        from .platform_backend import apply_theme
+
+        settings = load_settings_file()
+        size = int(settings.get("size", 24))
+        apply_theme(tid, size)
+        settings["active_theme"] = tid
+        save_settings_file(settings)
+        print(f"APPLIED:{tid}")
+        return 0
+
+    return -1
+
+
+def main() -> None:
+    args = sys.argv[1:]
+    cli_code = run_headless_cli(args)
+    if cli_code >= 0:
+        sys.exit(cli_code)
+
+    # GUI path: import Qt / the window only now.
+    from PySide6.QtWidgets import QApplication
+
+    from .platform_backend import send_ipc_command
+    from .ui import CURSOR_SHUFFLE_STYLESHEET, MainWindow
+
+    background_mode = "--background" in args
+
+    if not background_mode:
+        sent, _ = send_ipc_command("SHOW")
+        if sent:
+            sys.exit(0)
+    else:
+        sent, _ = send_ipc_command("STATUS")
+        if sent:
+            sys.exit(0)
+
+    app = QApplication(sys.argv)
+    app.setStyle("Fusion")
+    app.setApplicationName(APP_NAME)
+    app.setOrganizationName("tx207")
+    app.setApplicationVersion(APP_VERSION)
+    app.setDesktopFileName(APP_ID)
+    app.setStyleSheet(CURSOR_SHUFFLE_STYLESHEET)
+
+    w = MainWindow(start_hidden=background_mode)
+    if background_mode:
+        if w.tray is not None and w.tray.isVisible() and w.tray_supported:
+            w.hide()
+        else:
+            w.showMinimized()
+    else:
+        w.show()
+
+    sys.exit(app.exec())

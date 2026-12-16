@@ -17,7 +17,7 @@ from . import APP_ID, APP_NAME
 from .gnome_cursor_theme import ensure_scalable_cursor_theme
 from .xcursor import IS_FLATPAK, LOCAL_SHARE_THEMES, get_user_theme_dirs, scan_themes
 
-IPC_SERVER_NAME = f"cursorpack-manager-{getpass.getuser()}"
+IPC_SERVER_NAME = f"cursor-shuffle-{getpass.getuser()}"
 HOME = Path.home()
 XDG_CONFIG_HOME = Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config"))
 XDG_DATA_HOME = Path(os.environ.get("XDG_DATA_HOME", HOME / ".local" / "share"))
@@ -26,7 +26,7 @@ USER_APP_DESKTOP = XDG_DATA_HOME / "applications" / f"{APP_ID}.desktop"
 
 GNOME_MEDIA_SCHEMA = "org.gnome.settings-daemon.plugins.media-keys"
 GNOME_CUSTOM_BASE = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings"
-GNOME_CUSTOM_SLOT = f"{GNOME_CUSTOM_BASE}/cursorpack-random/"
+GNOME_CUSTOM_SLOT = f"{GNOME_CUSTOM_BASE}/cursor-shuffle-random/"
 
 
 def run(args: list[str], timeout: float = 5.0) -> tuple[bool, str]:
@@ -303,7 +303,7 @@ def register_gnome_custom_shortcut(
     cmd = build_cli_command("--random", entry_script=entry_script)
 
     for key, val in (
-        ("name", "Cursor Manager: Đổi con trỏ ngẫu nhiên"),
+        ("name", "Cursor Shuffle: Đổi con trỏ ngẫu nhiên"),
         ("command", cmd),
         ("binding", accel),
     ):
@@ -361,7 +361,7 @@ def set_autostart_enabled(enabled: bool, entry_script: Path | None = None) -> tu
                 "--method",
                 "org.freedesktop.portal.Background.RequestBackground",
                 "",
-                f"{{'reason': <'Rotate Xcursor themes in background'>, 'autostart': <{autostart_val}>, 'commandline': <['cursor-manager', '--background']>}}",
+                f"{{'reason': <'Rotate Xcursor themes in background'>, 'autostart': <{autostart_val}>, 'commandline': <['cursor-shuffle', '--background']>}}",
             ],
             timeout=5.0,
         )
