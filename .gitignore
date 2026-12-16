@@ -1,12 +1,78 @@
+# --- Python bytecode & caches ---
 __pycache__/
 *.py[cod]
-.pytest_cache/
+*$py.class
+*.so
+
+# --- Virtual environments ---
 .venv/
 venv/
+env/
+ENV/
+
+# --- Python packaging & distribution ---
 build/
 dist/
 *.egg-info/
+*.egg
+.eggs/
+develop-eggs/
+*.manifest
+# PyInstaller spec files (generated ones)
+*.spec
+# Keep the project's own spec tracked
+!cursor-manager.spec
+
+# --- Testing, coverage & linters ---
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+.mypy_cache/
+.ruff_cache/
+
+# --- Flatpak build artifacts ---
 .flatpak-builder/
-/build-dir/
-/repo/
+build-dir/
+builddir/
+build-repo/
+repo/
 *.flatpak
+*.flatpakref
+
+# --- AppImage & PyInstaller artifacts ---
+# PyInstaller onedir output directory (matches spec name='cursor-manager')
+cursor-manager/
+# PyInstaller internal libs (inside onedir output; covered by cursor-manager/ but explicit is fine)
+cursor-manager/_internal/
+# AppDir staging directories used in appimagetool workflow
+AppDir/
+cursor-appimage/
+appimage/
+# Final AppImage outputs
+*.AppImage
+*.AppImage.zsync
+tools/appimagetool-*.AppImage
+squashfs-root/
+*.AppImage.home/
+*.AppImage.config/
+
+# --- Environment variables & logs ---
+.env
+.env.local
+.env.*.local
+*.log
+*.tmp
+*.bak
+
+# --- Editors, IDEs & OS files ---
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.directory
+.DS_Store
+Thumbs.db
