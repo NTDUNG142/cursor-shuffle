@@ -45,7 +45,7 @@
   <launchable type="desktop-id">io.github.tx207.cursor-shuffle.desktop</launchable>
   <url type="homepage">https://github.com/tx207/cursor-shuffle</url>
   <url type="bugtracker">https://github.com/tx207/cursor-shuffle/issues</url>
-  <url type="download">https://github.com/tx207/cursor-shuffle/releases</url>
+  <url type="vcs-browser">https://github.com/tx207/cursor-shuffle</url>
   <provides>
     <binary>cursor-shuffle</binary>
   </provides>
@@ -53,7 +53,7 @@
   <releases>
     <release version="1.0.0" date="2026-12-16">
       <description>
-        <p>Cursor Shuffle v1.0.0 (renamed from Cursor Manager, with automatic migration of legacy config and themes). Highlights: a single non-repeating Shuffle Bag driven by six selectable trigger situations — time interval, after N Shuffle presses, on startup, at fixed times of day, per cursor-function randomisation, and idle — each independently toggleable with its own clamped parameters plus conflict warnings and a minimum-gap cooldown; pin a fixed cursor pack per role; built-in Windows .cur/.ani import via win2xcur with an in-app setup guide; a first-run guide to BLZ's official cursor-pack downloads (X and Pixiv); background scanning, preview decoding and conversion with LRU caching; and a slimmed static-FUSE 3 AppImage build.</p>
+        <p>Cursor Shuffle v1.0.0</p>
       </description>
     </release>
   </releases>
