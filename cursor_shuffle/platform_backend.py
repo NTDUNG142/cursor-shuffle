@@ -545,3 +545,109 @@ def send_ipc_command(command: str, timeout_ms: int = 350) -> tuple[bool, str]:
         resp = "OK"
     sock.disconnectFromServer()
     return True, resp
+
+
+# --- Global Mouse Click Listener (X11 only; blocked on Wayland / Flatpak) ---
+def can_listen_global_mouse_clicks() -> tuple[bool, str]:
+    """Return (supported, reason) for global mouse click listening."""
+    if IS_FLATPAK:
+        return False, "flatpak"
+    stype = os.environ.get("XDG_SESSION_TYPE", "").strip().lower()
+    if stype == "wayland" or os.environ.get("WAYLAND_DISPLAY"):
+        return False, "wayland"
+    if not os.environ.get("DISPLAY"):
+        return False, "unavailable"
+    try:
+        import ctypes
+        ctypes.CDLL("libX11.so.6")
+    except OSError:
+        return False, "unavailable"
+    return True, "x11"
+
+
+class GlobalMouseClickListener:
+    """Polls X11 pointer button mask via libX11 to detect global mouse clicks."""
+
+    _BUTTON_MASK = 0x100 | 0x200 | 0x400  # Button1Mask | Button2Mask | Button3Mask
+
+    def __init__(self, on_click) -> None:
+        self._on_click = on_click
+        self._stop_event = None
+        self._thread = None
+
+    def start(self) -> bool:
+        if self._thread is not None and self._thread.is_alive():
+            return True
+        ok, _ = can_listen_global_mouse_clicks()
+        if not ok:
+            return False
+        import threading
+
+        self._stop_event = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+        return True
+
+    def stop(self) -> None:
+        if self._stop_event is not None:
+            self._stop_event.set()
+        if self._thread is not None:
+            self._thread.join(timeout=0.3)
+        self._thread = None
+        self._stop_event = None
+
+    def _run(self) -> None:
+        import ctypes
+
+        try:
+            x11 = ctypes.CDLL("libX11.so.6")
+            x11.XOpenDisplay.restype = ctypes.c_void_p
+            x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+            x11.XDefaultRootWindow.restype = ctypes.c_ulong
+            x11.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+            x11.XQueryPointer.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_ulong,
+                ctypes.POINTER(ctypes.c_ulong),
+                ctypes.POINTER(ctypes.c_ulong),
+                ctypes.POINTER(ctypes.c_int),
+                ctypes.POINTER(ctypes.c_int),
+                ctypes.POINTER(ctypes.c_int),
+                ctypes.POINTER(ctypes.c_int),
+                ctypes.POINTER(ctypes.c_uint),
+            ]
+            x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+        except Exception:
+            return
+
+        display = x11.XOpenDisplay(None)
+        if not display:
+            return
+
+        root = x11.XDefaultRootWindow(display)
+        root_ret = ctypes.c_ulong()
+        child_ret = ctypes.c_ulong()
+        rx, ry, wx, wy = ctypes.c_int(), ctypes.c_int(), ctypes.c_int(), ctypes.c_int()
+        mask = ctypes.c_uint()
+        prev_pressed = 0
+
+        try:
+            while self._stop_event is not None and not self._stop_event.is_set():
+                if x11.XQueryPointer(
+                    display,
+                    root,
+                    ctypes.byref(root_ret),
+                    ctypes.byref(child_ret),
+                    ctypes.byref(rx),
+                    ctypes.byref(ry),
+                    ctypes.byref(wx),
+                    ctypes.byref(wy),
+                    ctypes.byref(mask),
+                ):
+                    pressed = mask.value & self._BUTTON_MASK
+                    if pressed and not prev_pressed:
+                        self._on_click()
+                    prev_pressed = pressed
+                self._stop_event.wait(0.025)
+        finally:
+            x11.XCloseDisplay(display)

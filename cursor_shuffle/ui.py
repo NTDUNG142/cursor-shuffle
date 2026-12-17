@@ -1,4 +1,3 @@
-"""Minimalist Dark PySide6 GUI for Cursor Shuffle."""
 from __future__ import annotations
 
 import os
@@ -79,9 +78,11 @@ from .backup import BACKUP_VERSION, create_backup, inspect_backup, restore_backu
 from .distro_info import distro_label, distro_setup_key
 from .i18n import Translator, set_default_language
 from .platform_backend import (
+    GlobalMouseClickListener,
     IPC_SERVER_NAME,
     apply_theme,
     build_cli_command,
+    can_listen_global_mouse_clicks,
     detect_gnome_tray_support,
     is_autostart_enabled,
     is_desktop_launcher_installed,
@@ -1654,8 +1655,12 @@ class CursorPreviewWidget(QFrame):
 
 
 class MainWindow(QMainWindow):
+    _globalClickDetected = Signal()
+
     def __init__(self, start_hidden: bool = False):
         super().__init__()
+        self._globalClickDetected.connect(self._on_global_mouse_click)
+        self._mouse_listener = GlobalMouseClickListener(self._globalClickDetected.emit)
         CONFIG_DIR.mkdir(parents=True, exist_ok=True)
         self.settings = load_settings_file()
         self.i18n = Translator(self.settings.get("language", "auto"))
@@ -1767,6 +1772,16 @@ class MainWindow(QMainWindow):
             cfg["clicks_per_shuffle"] = self.clicks_per_shuffle.value()
         return cfg
 
+    def _sync_mouse_listener(self, enabled: bool) -> None:
+        if enabled:
+            self._mouse_listener.start()
+        else:
+            self._mouse_listener.stop()
+
+    def _on_global_mouse_click(self) -> None:
+        if hasattr(self, "trigger_checks") and self.trigger_checks.get("clicks") and self.trigger_checks["clicks"].isChecked():
+            self.trigger_random(trigger="manual")
+
     def _on_triggers_changed(self, _on: bool = False) -> None:
         """Live-preview: enable dependent controls + flag conflicting situations."""
         if not hasattr(self, "trigger_checks"):
@@ -1780,6 +1795,7 @@ class MainWindow(QMainWindow):
             self.click_counter_lbl.setText(
                 f"{counter}/{self.clicks_per_shuffle.value()}" if on.get("clicks") else ""
             )
+        self._sync_mouse_listener(on.get("clicks", False))
         if hasattr(self, "schedule_times_edit"):
             self.schedule_times_edit.setEnabled(on.get("schedule", False))
         if hasattr(self, "idle_minutes_spin"):
@@ -2061,11 +2077,8 @@ class MainWindow(QMainWindow):
 
         lbl_title = QLabel(APP_NAME)
         lbl_title.setObjectName("appTitle")
-        lbl_ver = QLabel(f"v{APP_VERSION}")
-        lbl_ver.setObjectName("versionPill")
 
         hl.addWidget(lbl_title)
-        hl.addWidget(lbl_ver)
         hl.addStretch(1)
 
         switcher_frame = QFrame()
@@ -2402,8 +2415,14 @@ class MainWindow(QMainWindow):
         self.clicks_per_shuffle.valueChanged.connect(lambda _v: self._on_triggers_changed())
         self.click_counter_lbl = QLabel("")
         self.click_counter_lbl.setObjectName("mutedText")
+        self.clicks_unsupported_lbl = QLabel("")
+        self.clicks_unsupported_lbl.setObjectName("mutedText")
+        clicks_supported, _ = can_listen_global_mouse_clicks()
+        if not clicks_supported:
+            self.clicks_unsupported_lbl.setText(self.tr_key("clicks_unsupported_note"))
         clicks_row.addWidget(self.clicks_per_shuffle)
         clicks_row.addWidget(self.click_counter_lbl)
+        clicks_row.addWidget(self.clicks_unsupported_lbl)
         clicks_row.addStretch()
 
         schedule_row = QHBoxLayout()
