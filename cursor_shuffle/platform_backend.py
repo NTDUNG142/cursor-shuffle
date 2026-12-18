@@ -188,22 +188,23 @@ class LinuxBackend:
             if not ok2 and msg2:
                 errors.append(f"gsettings size: {msg2}")
 
-        # 2. GTK 3 & GTK 4 settings.ini
-        for gtk_ver in ("gtk-3.0", "gtk-4.0"):
-            gtk_ini = config_root / gtk_ver / "settings.ini"
-            try:
-                if gtk_ini.exists() or "gnome" in env or IS_FLATPAK:
-                    self.update_ini_section(
-                        gtk_ini,
-                        "[Settings]",
-                        {
-                            "gtk-cursor-theme-name": theme_id,
-                            "gtk-cursor-theme-size": str(int(size)),
-                        },
-                    )
-                    ok_any = True
-            except OSError as e:
-                errors.append(f"{gtk_ver}: {e}")
+        # 2. GTK 3 & GTK 4 settings.ini (native only; Flatpak uses dconf)
+        if not IS_FLATPAK:
+            for gtk_ver in ("gtk-3.0", "gtk-4.0"):
+                gtk_ini = config_root / gtk_ver / "settings.ini"
+                try:
+                    if gtk_ini.exists() or "gnome" in env:
+                        self.update_ini_section(
+                            gtk_ini,
+                            "[Settings]",
+                            {
+                                "gtk-cursor-theme-name": theme_id,
+                                "gtk-cursor-theme-size": str(int(size)),
+                            },
+                        )
+                        ok_any = True
+                except OSError as e:
+                    errors.append(f"{gtk_ver}: {e}")
 
         # 3. XFCE
         if is_xfce or shutil.which("xfconf-query"):
@@ -383,7 +384,7 @@ class LinuxBackend:
                 },
             ]
         )
-        reply = self.sessionBus().call(message, QDBus.CallMode.Block, 5000)
+        reply = QDBusConnection.sessionBus().call(message, QDBus.CallMode.Block, 5000)
         if reply.type() == QDBusMessage.MessageType.ErrorMessage:
             return False, tr("autostart_portal_error", detail="; ".join(str(a) for a in reply.arguments()))
         return True, tr("autostart_portal_sent")

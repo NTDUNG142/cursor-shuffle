@@ -75,6 +75,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from PySide6.QtWidgets import QInputDialog
+
 from . import APP_ID, APP_NAME, APP_VERSION
 from .platform_factory import get_backend
 from .randomizer import (
@@ -1293,10 +1295,3 @@ class ThemeItemDelegate(QStyledItemDelegate):
 
     def editorEvent(self, event: Any, model: Any, option: Any, index: QModelIndex) -> bool:
         return super().editorEvent(event, model, option, index)
-
-
-# ---------------------------------------------------------------------------
-# Input Dialog (for shortcut capture)
-# ---------------------------------------------------------------------------
-
-from PySide6.QtWidgets import QInputDialog
