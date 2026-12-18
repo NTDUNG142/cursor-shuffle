@@ -52,25 +52,32 @@ jobs:
           .venv\Scripts\pip.exe install pyinstaller pywin32 pillow
         shell: pwsh
 
-      - name: Generate .ico from .svg (if needed)
+      - name: Generate .ico from .svg
         run: |
-          .venv\Scripts\python.exe -c "
-          import sys
+          @'
+          import io
           from pathlib import Path
-          try:
-              from PIL import Image
-              svg_path = Path('data/icons/hicolor/scalable/apps/io.github.tx207.cursor-shuffle.svg')
-              ico_path = Path('data/icons/hicolor/scalable/apps/io.github.tx207.cursor-shuffle.ico')
-              if svg_path.exists() and not ico_path.exists():
-                  # Convert SVG to ICO via PNG
-                  import cairosvg
-                  png_data = cairosvg.svg2png(url=str(svg_path), output_width=256, output_height=256)
-                  img = Image.open(io.BytesIO(png_data))
-                  img.save(ico_path, format='ICO', sizes=[(16,16), (32,32), (48,48), (64,64), (128,128), (256,256)])
-                  print(f'Created {ico_path}')
-          except Exception as e:
-              print(f'ICO generation skipped: {e}')
-          " 2>&1 || echo "ICO generation skipped (cairosvg not available)"
+          from PIL import Image
+          from PySide6.QtCore import QBuffer, QIODevice, Qt
+          from PySide6.QtGui import QGuiApplication, QImage, QPainter
+          from PySide6.QtSvg import QSvgRenderer
+
+          svg_path = Path("data/icons/hicolor/scalable/apps/io.github.tx207.cursor-shuffle.svg")
+          ico_path = Path("data/icons/hicolor/scalable/apps/io.github.tx207.cursor-shuffle.ico")
+          app = QGuiApplication.instance() or QGuiApplication([])
+          renderer = QSvgRenderer(str(svg_path))
+          img = QImage(256, 256, QImage.Format.Format_ARGB32)
+          img.fill(Qt.GlobalColor.transparent)
+          painter = QPainter(img)
+          renderer.render(painter)
+          painter.end()
+          buf = QBuffer()
+          buf.open(QIODevice.OpenModeFlag.WriteOnly)
+          img.save(buf, "PNG")
+          pil_img = Image.open(io.BytesIO(bytes(buf.data())))
+          pil_img.save(ico_path, format="ICO", sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
+          print(f"Created {ico_path}")
+          '@ | .venv\Scripts\python.exe -
         shell: pwsh
 
       - name: Inject release tag version

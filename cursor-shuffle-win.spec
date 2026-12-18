@@ -64,9 +64,7 @@ a = Analysis(
         'PySide6.QtTest',
         # Linux-specific modules
         'cursor_shuffle.gnome_cursor_theme',
-        'cursor_shuffle.xcursor',
         'cursor_shuffle.distro_info',
-        'cursor_shuffle.archive_safe',
     ],
     noarchive=False,
     optimize=1,
