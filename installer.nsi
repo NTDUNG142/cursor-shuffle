@@ -11,12 +11,24 @@ Unicode True
 ;--------------------------------------------------------------------
 ; Configuration
 ;--------------------------------------------------------------------
-!define APP_NAME "Cursor Shuffle"
-!define APP_ID "io.github.tx207.cursor-shuffle"
-!define PUBLISHER "tx207"
-!define WEBSITE "https://github.com/tx207/cursor-shuffle"
-!define VERSION "1.1.0"
-!define ARCH "x64"
+!ifndef APP_NAME
+    !define APP_NAME "Cursor Shuffle"
+!endif
+!ifndef APP_ID
+    !define APP_ID "io.github.tx207.cursor-shuffle"
+!endif
+!ifndef PUBLISHER
+    !define PUBLISHER "tx207"
+!endif
+!ifndef WEBSITE
+    !define WEBSITE "https://github.com/tx207/cursor-shuffle"
+!endif
+!ifndef VERSION
+    !define VERSION "1.1.0"
+!endif
+!ifndef ARCH
+    !define ARCH "x64"
+!endif
 
 !ifndef OUTPUT
     !define OUTPUT "Cursor_Shuffle_Setup_${VERSION}_${ARCH}.exe"
@@ -33,6 +45,14 @@ OutFile "${OUTPUT}"
 InstallDir "$LOCALAPPDATA\${APP_NAME}"
 InstallDirRegKey HKCU "Software\${APP_ID}" "InstallDir"
 RequestExecutionLevel user
+
+;--------------------------------------------------------------------
+; Compression (must be set before MUI pages / data / version info)
+;--------------------------------------------------------------------
+; Use /SOLID lzma for official NSIS builds.
+; Only switch back to "zstd" if compiling with a zstd-patched NSIS fork.
+SetCompressor /SOLID lzma
+SetCompressorDictSize 32
 
 ;--------------------------------------------------------------------
 ; Modern UI
@@ -72,14 +92,6 @@ VIAddVersionKey /LANG=${LANG_ENGLISH} "FileDescription" "Manage and rotate Windo
 VIAddVersionKey /LANG=${LANG_ENGLISH} "FileVersion" "${VERSION}"
 VIAddVersionKey /LANG=${LANG_ENGLISH} "ProductVersion" "${VERSION}"
 VIAddVersionKey /LANG=${LANG_ENGLISH} "OriginalFilename" "Cursor_Shuffle_Setup_${VERSION}_${ARCH}.exe"
-
-;--------------------------------------------------------------------
-; Compression
-;--------------------------------------------------------------------
-; Use /SOLID lzma for official NSIS builds.
-; Only switch back to "zstd" if compiling with a zstd-patched NSIS fork.
-SetCompressor /SOLID lzma
-SetCompressorDictSize 32
 
 ;--------------------------------------------------------------------
 ; Installer Sections

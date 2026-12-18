@@ -54,6 +54,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QProgressBar,
     QProgressDialog,
@@ -80,6 +81,7 @@ from . import APP_ID, APP_NAME, APP_VERSION
 from .platform_factory import get_backend
 from .randomizer import (
     CANONICAL_ROLES,
+    LEGACY_MODE_TO_TRIGGERS,
     TRIGGER_IDS,
     AUTO_TRIGGER_IDS,
     default_settings,
@@ -97,13 +99,13 @@ from .randomizer import (
     save_settings_file,
 )
 from .xcursor import (
-    CANONICAL_ROLES as XC_CANONICAL_ROLES,
     extract_preview_frames,
     load_theme_info,
     resolve_theme_inheritance_chain,
     scan_themes,
 )
 from .windows_cursor import (
+    WindowsImportCancelled,
     WindowsImportResult,
     build_windows_theme,
     find_win2xcur,
@@ -226,9 +228,13 @@ class ToastManager(QObject):
             QLabel#ToastLabel[class="error"] { background: #dc3545; }
             QLabel#ToastLabel[class="warning"] { background: #ffc107; color: #333; }
         """)
-        toast.setWindowFlags(Qt.ToolTip | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
-        toast.setAttribute(Qt.WA_TranslucentBackground)
-        toast.setAttribute(Qt.WA_ShowWithoutActivating)
+        toast.setWindowFlags(
+            Qt.WindowType.ToolTip
+            | Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowStaysOnTopHint
+        )
+        toast.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        toast.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
 
         # Position at bottom-right
         parent_rect = self._parent.rect()
@@ -426,10 +432,33 @@ class CursorPreviewTile(QFrame):
 # Main Window
 # ---------------------------------------------------------------------------
 
+def _load_app_icon() -> QIcon:
+    """Load the bundled application icon (.ico/.svg) with theme fallback."""
+    bases: list[Path] = []
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        bases.append(Path(sys._MEIPASS))
+    bases.append(Path(__file__).resolve().parent.parent)
+
+    for base in bases:
+        icon_dir = base / "data" / "icons" / "hicolor" / "scalable" / "apps"
+        for ext in ("ico", "svg", "png"):
+            candidate = icon_dir / f"{APP_ID}.{ext}"
+            if candidate.is_file():
+                icon = QIcon(str(candidate))
+                if not icon.isNull():
+                    return icon
+
+    theme_icon = QIcon.fromTheme(APP_ID)
+    if not theme_icon.isNull():
+        return theme_icon
+    return QIcon(":/icon.png")
+
+
 class MainWindow(QMainWindow):
     def __init__(self, start_hidden: bool = False) -> None:
         super().__init__()
         self.setWindowTitle(APP_NAME)
+        self.setWindowIcon(_load_app_icon())
         self.setMinimumSize(1000, 700)
 
         self._backend = get_backend()
@@ -820,7 +849,6 @@ class MainWindow(QMainWindow):
         return widget
 
     def _init_import_menu(self) -> None:
-        from PySide6.QtWidgets import QMenu
         menu = QMenu(self)
         menu.addAction(tr("import_xcursor"), lambda: self._import_xcursor_theme())
         menu.addAction(tr("import_windows"), lambda: self._import_windows_cursor())
@@ -833,7 +861,6 @@ class MainWindow(QMainWindow):
         self._import_btn.setMenu(menu)
 
     def _init_random_menu(self) -> None:
-        from PySide6.QtWidgets import QMenu
         menu = QMenu(self)
         menu.addAction("Select All User Themes", lambda: self._select_all_user_themes())
         menu.addAction("Select All Themes", lambda: self._select_all_themes())
@@ -859,7 +886,7 @@ class MainWindow(QMainWindow):
 
     def _init_tray(self) -> None:
         self.tray = QSystemTrayIcon(self)
-        self.tray.setIcon(QIcon.fromTheme(APP_ID) or QIcon(":/icon.png"))
+        self.tray.setIcon(_load_app_icon())
         self.tray.setToolTip(APP_NAME)
 
         tray_menu = QMenu()
@@ -885,6 +912,30 @@ class MainWindow(QMainWindow):
         self._model.set_themes(self._themes, checked)
         self._update_random_menu()
         self._update_pin_combos()
+
+    def _update_random_menu(self) -> None:
+        if self._random_menu_btn.menu() is None:
+            self._init_random_menu()
+        count = len(self._model.checked_ids())
+        self._random_menu_btn.setText(f"{tr('shuffle_pool')} ({count}) ▾")
+
+    def _apply_pool_selection(self, checked: set[str]) -> None:
+        self._settings["random_included"] = sorted(checked)
+        self._settings["shuffle_bag"] = []
+        save_settings_file(self._settings)
+        self._model.set_themes(self._themes, checked)
+        self._update_random_menu()
+
+    def _select_all_user_themes(self) -> None:
+        checked = {t["id"] for t in self._themes if t.get("user", False)}
+        self._apply_pool_selection(checked)
+
+    def _select_all_themes(self) -> None:
+        checked = {t["id"] for t in self._themes}
+        self._apply_pool_selection(checked)
+
+    def _clear_pool(self) -> None:
+        self._apply_pool_selection(set())
 
     def _on_filter_clicked(self, btn: QPushButton) -> None:
         for b in [self._filter_all_btn, self._filter_user_btn, self._filter_system_btn, self._filter_pool_btn]:
@@ -947,6 +998,61 @@ class MainWindow(QMainWindow):
         # Set in mapping tab
         self._target_role_combo.setCurrentText(role)
         self._tabs.setCurrentWidget(self._preview_widget)
+
+    def _on_mapping_changed(self, _index: int = 0) -> None:
+        target = self._target_role_combo.currentData()
+        if not target:
+            return
+        mappings = dict(self._settings.get("cursor_mappings", {}) or {})
+        if self.sender() is self._target_role_combo:
+            mapped_source = mappings.get(target, target)
+            self._source_role_combo.blockSignals(True)
+            try:
+                idx = self._source_role_combo.findData(mapped_source)
+                if idx >= 0:
+                    self._source_role_combo.setCurrentIndex(idx)
+            finally:
+                self._source_role_combo.blockSignals(False)
+            return
+
+        source = self._source_role_combo.currentData()
+        if not source or source == target:
+            mappings.pop(target, None)
+        else:
+            mappings[target] = source
+        self._settings["cursor_mappings"] = mappings
+        save_settings_file(self._settings)
+
+    def _reset_single_mapping(self) -> None:
+        target = self._target_role_combo.currentData()
+        if not target:
+            return
+        mappings = dict(self._settings.get("cursor_mappings", {}) or {})
+        mappings.pop(target, None)
+        self._settings["cursor_mappings"] = mappings
+        save_settings_file(self._settings)
+        self._source_role_combo.blockSignals(True)
+        try:
+            idx = self._source_role_combo.findData(target)
+            if idx >= 0:
+                self._source_role_combo.setCurrentIndex(idx)
+        finally:
+            self._source_role_combo.blockSignals(False)
+        self._toast_manager.show_toast(tr("default_btn"), "info")
+
+    def _restore_all_mappings(self) -> None:
+        self._settings["cursor_mappings"] = {}
+        save_settings_file(self._settings)
+        target = self._target_role_combo.currentData()
+        if target:
+            self._source_role_combo.blockSignals(True)
+            try:
+                idx = self._source_role_combo.findData(target)
+                if idx >= 0:
+                    self._source_role_combo.setCurrentIndex(idx)
+            finally:
+                self._source_role_combo.blockSignals(False)
+        self._toast_manager.show_toast(tr("restore_originals"), "info")
 
     # -----------------------------------------------------------------------
     # Size
@@ -1016,12 +1122,38 @@ class MainWindow(QMainWindow):
 
     def _update_ui_from_settings(self) -> None:
         self._size_label.setText(str(self._settings.get("size", 24)))
-        # Update trigger checkboxes
+        # Update trigger checkboxes without re-firing toggle handlers
         triggers = sanitize_triggers(self._settings.get("shuffle_triggers"))
         for tid, data in self._trigger_widgets.items():
-            data["group"].setChecked(tid in triggers)
+            group = data["group"]
+            group.blockSignals(True)
+            try:
+                group.setChecked(tid in triggers)
+            finally:
+                group.blockSignals(False)
         # Update pinned roles
         self._update_pin_combos()
+
+    def _set_triggers(self, triggers: list[str]) -> None:
+        wanted = sanitize_triggers([t.strip() for t in triggers if t and t.strip()])
+        self._settings["shuffle_triggers"] = wanted
+        self._settings["random_enabled"] = "timer" in wanted
+        self._settings["random_on_start"] = "startup" in wanted
+        save_settings_file(self._settings)
+        self._update_ui_from_settings()
+        self._update_conflicts()
+
+    def _set_legacy_mode(self, mode_id: str) -> None:
+        mapped = LEGACY_MODE_TO_TRIGGERS.get(mode_id.strip())
+        if mapped is None:
+            return
+        self._settings["shuffle_triggers"] = list(mapped)
+        self._settings["random_enabled"] = "timer" in mapped
+        self._settings["shuffle_click_counter"] = 0
+        self._settings["shuffle_bag"] = []
+        save_settings_file(self._settings)
+        self._update_ui_from_settings()
+        self._update_conflicts()
 
     # -----------------------------------------------------------------------
     # Automation Tab Handlers
@@ -1053,18 +1185,21 @@ class MainWindow(QMainWindow):
             self._conflicts_label.hide()
 
     def _update_pin_combos(self) -> None:
-        # Populate combo boxes with available themes
+        # Populate combo boxes with available themes without firing _on_pin_changed
         theme_names = [""] + [t["id"] for t in self._themes]
         pinned = sanitize_pinned_roles(self._settings.get("pinned_roles"))
         for role, combo in self._pin_combos.items():
-            current = combo.currentData()
-            combo.clear()
-            combo.addItem(tr("not_pinned"), "")
-            for tid in theme_names[1:]:
-                combo.addItem(tid, tid)
-            idx = combo.findData(pinned.get(role, ""))
-            if idx >= 0:
-                combo.setCurrentIndex(idx)
+            combo.blockSignals(True)
+            try:
+                combo.clear()
+                combo.addItem(tr("not_pinned"), "")
+                for tid in theme_names[1:]:
+                    combo.addItem(tid, tid)
+                idx = combo.findData(pinned.get(role, ""))
+                if idx >= 0:
+                    combo.setCurrentIndex(idx)
+            finally:
+                combo.blockSignals(False)
 
     def _on_pin_changed(self, role: str, index: int) -> None:
         combo = self._pin_combos[role]

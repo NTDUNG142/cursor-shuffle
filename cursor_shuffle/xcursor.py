@@ -5,11 +5,13 @@ from __future__ import annotations
 import os
 import struct
 import subprocess
+import sys
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 from .i18n import tr
+from .randomizer import CANONICAL_ROLES
 
 # ---------------------------------------------------------------------------
 # Constants & Environment
@@ -119,6 +121,9 @@ def get_system_theme_dirs() -> tuple[Path, ...]:
 
 
 def get_user_theme_dirs() -> tuple[Path, ...]:
+    if sys.platform == "win32":
+        localappdata = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
+        return (localappdata / "cursor-shuffle" / "themes",)
     dirs = [LOCAL_SHARE_THEMES]
     if LEGACY_USER_THEMES.is_dir():
         dirs.append(LEGACY_USER_THEMES)

@@ -42,8 +42,6 @@ def run_headless_cli(args: list[str]) -> int:
     backend = get_backend()
 
     if "--status" in args:
-        from .platform_factory import get_backend
-
         sent, resp = backend.send_ipc_command("STATUS")
         if sent:
             print(resp)
@@ -132,12 +130,10 @@ def run_headless_cli(args: list[str]) -> int:
         if sent:
             print(resp)
             return 0
-        from .platform_backend import apply_theme
-
         settings = load_settings_file()
         tid = settings.get("active_theme", "")
         if tid:
-            apply_theme(tid, size_val)
+            backend.apply_theme(tid, size_val)
         settings["size"] = size_val
         save_settings_file(settings)
         print(f"SIZE:{size_val}")
@@ -149,7 +145,6 @@ def run_headless_cli(args: list[str]) -> int:
         if sent:
             print(resp)
             return 0
-        from .platform_backend import apply_theme
         from .xcursor import scan_themes
 
         settings = load_settings_file()
@@ -170,7 +165,7 @@ def run_headless_cli(args: list[str]) -> int:
             return 1
         choice = plan["choice"]
         size = int(settings.get("size", 24))
-        apply_theme(choice["id"], size)
+        backend.apply_theme(choice["id"], size)
         settings["active_theme"] = choice["id"]
         settings["shuffle_bag"] = plan["shuffle_bag"]
         settings["role_bags"] = plan["role_bags"]
@@ -192,11 +187,9 @@ def run_headless_cli(args: list[str]) -> int:
         if sent:
             print(resp)
             return 0
-        from .platform_backend import apply_theme
-
         settings = load_settings_file()
         size = int(settings.get("size", 24))
-        apply_theme(tid, size)
+        backend.apply_theme(tid, size)
         settings["active_theme"] = tid
         save_settings_file(settings)
         print(f"APPLIED:{tid}")
