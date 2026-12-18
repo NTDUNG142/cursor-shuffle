@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
   <id>io.github.tx207.cursor-shuffle</id>
+  <launchable type="desktop-id">io.github.tx207.cursor-shuffle.desktop</launchable>
   <name>Cursor Shuffle</name>
   <summary>Shuffle, preview, and import cursor themes</summary>
+  <metadata_license>CC0-1.0</metadata_license>
   <description>
     <p>Cursor Shuffle lets you manage, preview, and randomly rotate Xcursor themes on Linux (GNOME Wayland/X11, KDE, XFCE, Hyprland) and Windows.</p>
     <p>Features:</p>
@@ -17,7 +19,9 @@
     </ul>
   </description>
   <project_license>GPL-3.0-only</project_license>
-  <developer_name>tx207</developer_name>
+  <developer>
+    <name>tx207</name>
+  </developer>
   <url type="homepage">https://github.com/tx207/cursor-shuffle</url>
   <url type="bugtracker">https://github.com/tx207/cursor-shuffle/issues</url>
   <url type="help">https://github.com/tx207/cursor-shuffle#readme</url>
