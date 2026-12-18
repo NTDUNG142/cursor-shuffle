@@ -73,6 +73,18 @@ jobs:
           " 2>&1 || echo "ICO generation skipped (cairosvg not available)"
         shell: pwsh
 
+      - name: Inject release tag version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          @'
+          from pathlib import Path
+          import os
+          p = Path("cursor_shuffle/__init__.py")
+          tag = os.environ["GITHUB_REF_NAME"]
+          p.write_text(p.read_text(encoding="utf-8").replace('_RELEASE_VERSION = ""', f'_RELEASE_VERSION = "{tag}"'), encoding="utf-8")
+          '@ | .venv\Scripts\python.exe -
+        shell: pwsh
+
       - name: Build with PyInstaller
         run: |
           .venv\Scripts\python.exe -m PyInstaller `

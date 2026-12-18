@@ -66,6 +66,11 @@ modules:
   - name: cursor-shuffle
     buildsystem: simple
     build-commands:
+      - |
+        TAG=$(git describe --tags --exact-match 2>/dev/null || git describe --tags --abbrev=0 2>/dev/null || true)
+        if [ -n "$TAG" ]; then
+          sed -i "s/_RELEASE_VERSION = \"\"/_RELEASE_VERSION = \"$TAG\"/" cursor_shuffle/__init__.py
+        fi
       - pip3 install --verbose --exists-action=i --no-index --find-links="file://${PWD}" --prefix=${FLATPAK_DEST} . --no-build-isolation --no-deps
       - install -Dm644 data/io.github.tx207.cursor-shuffle.desktop ${FLATPAK_DEST}/share/applications/io.github.tx207.cursor-shuffle.desktop
       - install -Dm644 data/io.github.tx207.cursor-shuffle.metainfo.xml ${FLATPAK_DEST}/share/metainfo/io.github.tx207.cursor-shuffle.metainfo.xml
@@ -75,4 +80,3 @@ modules:
         url: https://github.com/tx207/cursor-shuffle.git
         tag: v1.0.0
         commit: cf3dab3fb621cf009a694b10e26b8bd36ab903b5
-        

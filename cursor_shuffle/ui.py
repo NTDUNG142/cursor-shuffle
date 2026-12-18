@@ -21,7 +21,6 @@ from PySide6.QtCore import (
     QTimer,
     QUrl,
     Signal,
-    Slot,
 )
 from PySide6.QtGui import (
     QAction,
@@ -249,31 +248,6 @@ class ToastManager(QObject):
 
 
 # ---------------------------------------------------------------------------
-# Async Preview Worker
-# ---------------------------------------------------------------------------
-
-class PreviewWorker(QObject):
-    """Background worker for extracting cursor preview frames."""
-
-    finished = Signal(str, list)  # role, frames
-    error = Signal(str, str)
-
-    def __init__(self, theme_dir: Path, role: str, size: int) -> None:
-        super().__init__()
-        self.theme_dir = theme_dir
-        self.role = role
-        self.size = size
-
-    @Slot()
-    def run(self) -> None:
-        try:
-            frames = extract_preview_frames(self.theme_dir, self.role, self.size)
-            self.finished.emit(self.role, frames)
-        except Exception as e:
-            self.error.emit(self.role, str(e))
-
-
-# ---------------------------------------------------------------------------
 # Theme Library Model
 # ---------------------------------------------------------------------------
 
@@ -455,7 +429,7 @@ class CursorPreviewTile(QFrame):
 class MainWindow(QMainWindow):
     def __init__(self, start_hidden: bool = False) -> None:
         super().__init__()
-        self.setWindowTitle(f"{APP_NAME} {APP_VERSION}")
+        self.setWindowTitle(APP_NAME)
         self.setMinimumSize(1000, 700)
 
         self._backend = get_backend()
@@ -1223,11 +1197,16 @@ class MainWindow(QMainWindow):
         QDesktopServices.openUrl(QUrl("https://github.com/tx207/cursor-shuffle#blz-cursor-packs--where-to-download"))
 
     def _show_about(self) -> None:
-        QMessageBox.about(self, "About Cursor Shuffle",
-            f"<b>{APP_NAME} {APP_VERSION}</b><br>"
+        tag = f"v{APP_VERSION}"
+        QMessageBox.about(
+            self,
+            "About Cursor Shuffle",
+            f"<b>{APP_NAME} {tag}</b><br>"
             "Shuffle, preview, and import cursor themes on Linux and Windows.<br>"
+            f"<a href='https://github.com/tx207/cursor-shuffle/releases/tag/{tag}'>Release {tag}</a> | "
             "<a href='https://github.com/tx207/cursor-shuffle'>GitHub</a> | "
-            "GPL-3.0-only")
+            "GPL-3.0-only",
+        )
 
     def _show_and_apply(self) -> None:
         self.showNormal()
