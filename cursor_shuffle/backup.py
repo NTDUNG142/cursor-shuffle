@@ -1,255 +1,287 @@
-"""Full backup / restore of user cursor themes + settings as a portable ZIP.
+"""Portable backup & restore for Cursor Shuffle."""
 
-The archive is self-describing (``manifest.json`` with a format version) so
-it can be restored on another machine or distribution — themes are plain
-Xcursor directories and settings are filtered to portable keys.
-
-Layout::
-
-    cursor-shuffle-backup/
-      manifest.json            # {"format": "cursor-shuffle-backup", "version": 1, ...}
-      settings.json            # portable subset of settings
-      themes/<theme-id>/...    # each user theme (index.theme + cursors/)
-"""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
 import tempfile
-import time
 import zipfile
 from pathlib import Path
+from typing import Any
 
-from .archive_safe import validate_internal_symlinks
-from .i18n import tr
+from . import APP_VERSION
+from .randomizer import CANONICAL_ROLES, default_settings, sanitize_pinned_roles, sanitize_triggers
+from .xcursor import get_user_theme_dirs, load_theme_info, scan_themes, validate_internal_symlinks
 
-BACKUP_FORMAT = "cursor-shuffle-backup"
-BACKUP_VERSION = 1
-MANIFEST_NAME = "manifest.json"
+
+MANIFEST_VERSION = 1
+BACKUP_MANIFEST_NAME = "manifest.json"
 SETTINGS_NAME = "settings.json"
-THEMES_DIR = "themes"
+THEMES_DIR_NAME = "themes"
 
 
-def _validate_theme_entries(theme_dir: Path) -> None:
-    """Allow relative symlinks inside the theme; reject escapes/absolute links."""
-    validate_internal_symlinks(theme_dir)
+# ---------------------------------------------------------------------------
+# Portable settings (keys that travel across machines)
+# ---------------------------------------------------------------------------
 
-# Settings that are tied to one machine/session and must not travel:
-# window/session state, shuffle bag/counters, absolute paths, cached state.
-_NON_PORTABLE_KEYS = frozenset(
-    {
-        "active_theme",
-        "shuffle_bag",
-        "role_bags",
-        "shuffle_click_counter",
-        "last_random_at",
-        "shuffle_history",
-        "shuffle_stats",
-        "per_role_last_assignments",
-        "custom_cursor_base_id",
-        "cursor_mappings",
-        "blz_guide_seen",
-        "triggers_migrated",
-        "random_included_initialized",
-    }
-)
+PORTABLE_SETTINGS_KEYS = {
+    "size",
+    "interval_minutes",
+    "random_pool_mode",
+    "random_included",
+    "reset_timer_on_manual",
+    "hotkey",
+    "gnome_shortcut",
+    "close_behavior",
+    "preview_inherit_parent",
+    "instant_size_apply",
+    "language",
+    "shuffle_triggers",
+    "clicks_per_shuffle",
+    "startup_delay_seconds",
+    "schedule_times",
+    "idle_minutes",
+    "per_role_random_percent",
+    "per_role_avoid_last",
+    "auto_cooldown_seconds",
+    "pinned_roles",
+}
+
+# Keys that are NOT portable (machine/session specific)
+NON_PORTABLE_KEYS = {
+    "active_theme",
+    "shuffle_bag",
+    "role_bags",
+    "last_random_at",
+    "shuffle_click_counter",
+    "per_role_last_assignments",
+    "random_enabled",
+    "random_on_start",
+    "random_included_initialized",
+    "cursor_mappings",
+    "custom_cursor_base_id",
+    "blz_guide_seen",
+    "triggers_migrated",
+    # Legacy
+    "shuffle_mode",
+    "shuffle_avoid_repeat",
+    "shuffle_recent_exclude",
+    "shuffle_history",
+    "shuffle_stats",
+}
 
 
-def portable_settings(settings: dict) -> dict:
-    out: dict = {}
-    for key, value in settings.items():
-        if key in _NON_PORTABLE_KEYS:
+def sanitize_settings_for_backup(settings: dict) -> dict:
+    """Return only portable settings for backup."""
+    portable = {}
+    for key in PORTABLE_SETTINGS_KEYS:
+        if key in settings:
+            portable[key] = settings[key]
+    # Special handling for pinned_roles: only keep themes that exist in backup
+    if "pinned_roles" in portable:
+        portable["pinned_roles"] = sanitize_pinned_roles(portable["pinned_roles"])
+    if "shuffle_triggers" in portable:
+        portable["shuffle_triggers"] = sanitize_triggers(portable["shuffle_triggers"])
+    return portable
+
+
+def merge_restored_settings(current: dict, restored: dict) -> dict:
+    """Merge restored portable settings into current settings."""
+    for key in PORTABLE_SETTINGS_KEYS:
+        if key in restored:
+            current[key] = restored[key]
+    # Re-sanitize
+    current["pinned_roles"] = sanitize_pinned_roles(current.get("pinned_roles", {}))
+    current["shuffle_triggers"] = sanitize_triggers(current.get("shuffle_triggers", []))
+    return current
+
+
+# ---------------------------------------------------------------------------
+# Theme validation & collection
+# ---------------------------------------------------------------------------
+
+def collect_user_themes() -> list[dict[str, Any]]:
+    """Collect all valid user themes for backup."""
+    themes = []
+    for base in get_user_theme_dirs():
+        if not base.is_dir():
             continue
-        if key == "random_included":
-            # Theme IDs are restored with the themes; keep the list so the
-            # restored library has the same shuffle pool selection.
-            if isinstance(value, list):
-                out[key] = [str(v) for v in value if isinstance(v, str)]
-            continue
-        if isinstance(value, (str, int, float, bool, list, dict)) or value is None:
-            out[key] = value
-    return out
-
-
-def create_backup(
-    themes_root: Path,
-    settings: dict,
-    dest_zip: Path,
-    *,
-    active_theme: str = "",
-    app_version: str = "",
-    progress=None,
-) -> dict:
-    """Write all user themes + portable settings into ``dest_zip``.
-
-    Returns the manifest dict that was stored in the archive.
-    """
-    dest_zip = Path(dest_zip)
-    dest_zip.parent.mkdir(parents=True, exist_ok=True)
-    theme_dirs: list[Path] = []
-    if themes_root.is_dir():
-        for child in sorted(themes_root.iterdir(), key=lambda p: p.name.lower()):
-            if child.is_symlink() or not child.is_dir():
+        for theme_dir in base.iterdir():
+            if not theme_dir.is_dir():
                 continue
-            if (child / "index.theme").is_file() and (child / "cursors").is_dir():
-                theme_dirs.append(child)
-
-    manifest = {
-        "format": BACKUP_FORMAT,
-        "version": BACKUP_VERSION,
-        "created_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-        "app_version": app_version,
-        "active_theme": active_theme,
-        "themes": [d.name for d in theme_dirs],
-        "settings": portable_settings(settings),
-    }
-
-    tmp_zip = dest_zip.with_suffix(dest_zip.suffix + ".tmp")
-    try:
-        with zipfile.ZipFile(tmp_zip, "w", zipfile.ZIP_DEFLATED) as zf:
-            zf.writestr(
-                f"cursor-shuffle-backup/{MANIFEST_NAME}",
-                json.dumps(manifest, indent=2, ensure_ascii=False) + "\n",
-            )
-            total = max(1, len(theme_dirs))
-            for index, theme_dir in enumerate(theme_dirs):
-                if progress is not None:
-                    progress(10 + int(80 * index / total), tr("import_progress_backup"))
-                _validate_theme_entries(theme_dir)
-                for entry in sorted(theme_dir.rglob("*")):
-                    rel = entry.relative_to(theme_dir.parent).as_posix()
-                    arcname = f"cursor-shuffle-backup/{THEMES_DIR}/{rel}"
-                    if entry.is_symlink():
-                        zi = zipfile.ZipInfo(arcname)
-                        zi.external_attr = (0o120777 << 16)
-                        zf.writestr(zi, os.readlink(entry).encode("utf-8"))
-                    elif entry.is_file():
-                        zf.write(entry, arcname)
-        os.replace(tmp_zip, dest_zip)
-    except BaseException:
-        try:
-            tmp_zip.unlink()
-        except OSError:
-            pass
-        raise
-    return manifest
+            # Skip custom/generated themes
+            if theme_dir.name.startswith("CursorShuffle-"):
+                continue
+            info = load_theme_info(theme_dir)
+            if info and validate_internal_symlinks(theme_dir):
+                themes.append(info)
+    return themes
 
 
-def inspect_backup(archive_path: Path) -> dict:
-    """Validate the archive structure and return the parsed manifest."""
-    archive_path = Path(archive_path)
-    if not zipfile.is_zipfile(archive_path):
-        raise ValueError(tr("err_backup_invalid"))
-    with zipfile.ZipFile(archive_path) as zf:
-        names = zf.namelist()
-        manifest_name = next(
-            (n for n in names if n.endswith(f"/{MANIFEST_NAME}") or n == MANIFEST_NAME),
-            None,
-        )
-        if manifest_name is None:
-            raise ValueError(tr("err_backup_no_manifest"))
-        try:
-            manifest = json.loads(zf.read(manifest_name).decode("utf-8"))
-        except (KeyError, ValueError, UnicodeDecodeError) as exc:
-            raise ValueError(tr("err_backup_invalid")) from exc
-    if not isinstance(manifest, dict) or manifest.get("format") != BACKUP_FORMAT:
-        raise ValueError(tr("err_backup_invalid"))
-    version = manifest.get("version")
-    if not isinstance(version, int) or version > BACKUP_VERSION:
-        raise ValueError(tr("err_backup_unsupported", version=version))
-    themes = manifest.get("themes")
-    if not isinstance(themes, list):
-        manifest["themes"] = []
-    return manifest
+def copy_theme_to_backup(theme_info: dict, backup_themes_dir: Path) -> None:
+    """Copy a theme directory to backup location, preserving symlinks."""
+    src = theme_info["path"]
+    dst = backup_themes_dir / theme_info["id"]
+    dst.parent.mkdir(parents=True, exist_ok=True)
+
+    # Use shutil.copytree with symlinks=True to preserve relative symlinks
+    shutil.copytree(src, dst, symlinks=True, dirs_exist_ok=True)
+
+    # Validate no absolute symlinks escaped
+    for entry in dst.rglob("*"):
+        if entry.is_symlink():
+            try:
+                target = entry.resolve()
+                if not target.is_relative_to(dst):
+                    # Absolute symlink - remove it
+                    entry.unlink()
+            except OSError:
+                pass
 
 
-def _safe_extract_backup(archive_path: Path, stage: Path) -> Path:
-    stage.mkdir(parents=True, exist_ok=True)
-    stage_resolved = stage.resolve()
-    with zipfile.ZipFile(archive_path) as zf:
-        for info in zf.infolist():
-            target = (stage / info.filename).resolve()
-            if not target.is_relative_to(stage_resolved):
-                raise ValueError(tr("err_backup_unsafe_path"))
-            mode = (info.external_attr >> 16) & 0xF000
-            if mode == 0xA000:
-                link_target = zf.read(info.filename).decode("utf-8", errors="replace")
-                link_path = Path(link_target)
-                if link_path.is_absolute() or not (target.parent / link_path).resolve().is_relative_to(stage_resolved):
-                    raise ValueError(tr("err_backup_unsafe_symlink", name=info.filename))
-        zf.extractall(stage)
-        for info in zf.infolist():
-            mode = (info.external_attr >> 16) & 0xF000
-            if mode == 0xA000:
-                link_target = zf.read(info.filename).decode("utf-8", errors="replace")
-                target = stage / info.filename
-                try:
-                    target.unlink(missing_ok=True)
-                    os.symlink(link_target, target)
-                except OSError:
-                    pass
-    for root in stage.iterdir():
-        if root.is_dir() and (root / MANIFEST_NAME).is_file():
-            return root
-    return stage
+# ---------------------------------------------------------------------------
+# Create backup
+# ---------------------------------------------------------------------------
 
+def create_backup_zip(output_path: Path) -> tuple[bool, str]:
+    """Create a portable backup ZIP.
 
-def restore_backup(
-    archive_path: Path,
-    themes_root: Path,
-    *,
-    settings: dict | None = None,
-    progress=None,
-) -> dict:
-    """Restore themes + portable settings from ``archive_path``.
-
-    Returns ``{"manifest": ..., "restored_themes": [...], "settings": {...}}``.
-    Existing theme folders with the same id are replaced; untouched themes stay.
+    Returns (success, message).
     """
-    archive_path = Path(archive_path)
-    manifest = inspect_backup(archive_path)
-    stage = Path(tempfile.mkdtemp(prefix="cursor-shuffle-backup-"))
     try:
-        root = _safe_extract_backup(archive_path, stage)
-        themes_dir = root / THEMES_DIR
-        restored: list[str] = []
-        if themes_dir.is_dir():
-            themes_root.mkdir(parents=True, exist_ok=True)
-            candidates = sorted(
-                (p for p in themes_dir.iterdir() if p.is_dir()),
-                key=lambda p: p.name.lower(),
+        settings = load_settings_file()
+        themes = collect_user_themes()
+
+        with tempfile.TemporaryDirectory(prefix="cursor-shuffle-backup-") as tmp:
+            tmp_path = Path(tmp)
+            backup_root = tmp_path / "cursor-shuffle-backup"
+            backup_root.mkdir()
+
+            # Write manifest
+            manifest = {
+                "version": MANIFEST_VERSION,
+                "app_version": APP_VERSION,
+                "theme_count": len(themes),
+            }
+            (backup_root / BACKUP_MANIFEST_NAME).write_text(
+                json.dumps(manifest, indent=2), encoding="utf-8"
             )
-            total = max(1, len(candidates))
-            for index, src in enumerate(candidates):
-                if progress is not None:
-                    progress(15 + int(70 * index / total), tr("import_progress_restoring"))
-                if src.is_symlink():
-                    continue
-                if not ((src / "index.theme").is_file() and (src / "cursors").is_dir()):
-                    continue
-                validate_internal_symlinks(src)
-                if not src.name or src.name in (".", "..") or "/" in src.name:
-                    continue
-                dest = themes_root / src.name
-                if dest.is_symlink():
-                    continue
-                if dest.exists():
-                    shutil.rmtree(dest)
-                shutil.copytree(src, dest, symlinks=True)
-                restored.append(src.name)
-        restored_settings = manifest.get("settings")
-        if not isinstance(restored_settings, dict):
+
+            # Write portable settings
+            portable_settings = sanitize_settings_for_backup(settings)
+            (backup_root / SETTINGS_NAME).write_text(
+                json.dumps(portable_settings, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+
+            # Copy themes
+            themes_dir = backup_root / THEMES_DIR_NAME
+            themes_dir.mkdir()
+            for theme in themes:
+                copy_theme_to_backup(theme, themes_dir)
+
+            # Create ZIP
+            output_path.parent.mkdir(parents=True, exist_ok=True)
+            with zipfile.ZipFile(output_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+                for file in backup_root.rglob("*"):
+                    if file.is_file():
+                        arcname = file.relative_to(tmp_path)
+                        zf.write(file, arcname)
+
+        return True, f"Backup created: {output_path} ({len(themes)} themes)"
+    except Exception as e:
+        return False, f"Backup failed: {e}"
+
+
+# ---------------------------------------------------------------------------
+# Restore backup
+# ---------------------------------------------------------------------------
+
+def restore_from_backup(zip_path: Path) -> tuple[bool, str]:
+    """Restore themes and settings from backup ZIP.
+
+    Returns (success, message).
+    """
+    try:
+        with tempfile.TemporaryDirectory(prefix="cursor-shuffle-restore-") as tmp:
+            tmp_path = Path(tmp)
+
+            # Extract ZIP safely
+            with zipfile.ZipFile(zip_path, "r") as zf:
+                # Validate paths
+                for member in zf.infolist():
+                    target = (tmp_path / member.filename).resolve()
+                    if not target.is_relative_to(tmp_path.resolve()):
+                        return False, "Unsafe path in backup archive"
+                zf.extractall(tmp_path)
+
+            # Find backup root
+            backup_root = tmp_path / "cursor-shuffle-backup"
+            if not backup_root.is_dir():
+                # Maybe extracted directly
+                backup_root = tmp_path
+
+            # Read manifest
+            manifest_file = backup_root / BACKUP_MANIFEST_NAME
+            if not manifest_file.is_file():
+                return False, "Invalid backup: missing manifest"
+
+            manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+            if manifest.get("version", 0) != MANIFEST_VERSION:
+                return False, f"Unsupported backup version: {manifest.get('version')}"
+
+            # Read settings
+            settings_file = backup_root / SETTINGS_NAME
             restored_settings = {}
-        if settings is not None and restored_settings:
-            for key, value in restored_settings.items():
-                if key in _NON_PORTABLE_KEYS:
-                    continue
-                settings[key] = value
-        return {
-            "manifest": manifest,
-            "restored_themes": restored,
-            "settings": restored_settings,
-        }
-    finally:
-        shutil.rmtree(stage, ignore_errors=True)
+            if settings_file.is_file():
+                restored_settings = json.loads(settings_file.read_text(encoding="utf-8"))
+
+            # Apply settings
+            current_settings = load_settings_file()
+            merged = merge_restored_settings(current_settings, restored_settings)
+            save_settings_file(merged)
+
+            # Restore themes
+            themes_dir = backup_root / THEMES_DIR_NAME
+            restored_count = 0
+            if themes_dir.is_dir():
+                for base in get_user_theme_dirs():
+                    base.mkdir(parents=True, exist_ok=True)
+
+                for theme_dir in themes_dir.iterdir():
+                    if not theme_dir.is_dir():
+                        continue
+                    # Determine target location (prefer LOCAL_SHARE_THEMES)
+                    target_base = get_user_theme_dirs()[0]
+                    target_dir = target_base / theme_dir.name
+
+                    # Safety backup of existing theme
+                    if target_dir.exists():
+                        safety_backup = Path.home() / ".config" / "cursor-shuffle" / "backups" / theme_dir.name
+                        safety_backup.parent.mkdir(parents=True, exist_ok=True)
+                        if safety_backup.exists():
+                            shutil.rmtree(safety_backup, ignore_errors=True)
+                        shutil.move(str(target_dir), str(safety_backup))
+
+                    # Copy restored theme
+                    shutil.copytree(theme_dir, target_dir, symlinks=True)
+                    restored_count += 1
+
+            return True, f"Restored {restored_count} themes and settings from backup"
+    except Exception as e:
+        return False, f"Restore failed: {e}"
+
+
+# ---------------------------------------------------------------------------
+# Load settings (re-export from randomizer for convenience)
+# ---------------------------------------------------------------------------
+
+def load_settings_file() -> dict:
+    from .randomizer import load_settings_file as _load
+    return _load()
+
+
+def save_settings_file(settings: dict) -> None:
+    from .randomizer import save_settings_file as _save
+    _save(settings)

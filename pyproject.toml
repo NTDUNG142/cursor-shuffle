@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cursor-shuffle"
-version = "1.0.0"
-description = "Shuffle, preview, and import Xcursor themes on Linux (GNOME Wayland/X11) — including native Windows .cur/.ani import"
+version = "1.1.0"
+description = "Shuffle, preview, and import Xcursor themes on Linux (GNOME Wayland/X11) and Windows — including native Windows .cur/.ani import"
 readme = "README.md"
 license = {text = "GPL-3.0-only"}
 requires-python = ">=3.10"
@@ -19,5 +19,12 @@ dependencies = [
 [project.gui-scripts]
 cursor-shuffle = "cursor_shuffle.app:main"
 
+[project.scripts]
+cursor-shuffle-cli = "cursor_shuffle.app:main"
+
 [tool.setuptools.packages.find]
 include = ["cursor_shuffle*"]
+
+[tool.pytest.ini_options]
+qt_qpa_platform = "offscreen"
+testpaths = ["tests"]

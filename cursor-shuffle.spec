@@ -9,6 +9,8 @@ compression in the AppImage makes UPX redundant, and UPX-packed Qt plugins
 are a recurring source of loader warnings).
 """
 
+from pathlib import Path
+
 a = Analysis(
     ['main.py'],
     pathex=[],
@@ -20,6 +22,7 @@ a = Analysis(
         'PySide6.QtNetwork',
         'PySide6.QtSvg',
         'PySide6.QtWidgets',
+        'PySide6.QtDBus',
     ],
     hookspath=[],
     hooksconfig={},
@@ -57,6 +60,10 @@ a = Analysis(
         'PySide6.QtOpenGLWidgets',
         'PySide6.QtXml',
         'PySide6.QtTest',
+        # Windows-specific modules (excluded on Linux build)
+        'cursor_shuffle.platform_backend_win',
+        'winreg',
+        'ctypes.wintypes',
     ],
     noarchive=False,
     optimize=1,

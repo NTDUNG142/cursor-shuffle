@@ -26,6 +26,10 @@ except ModuleNotFoundError:
     elif run_script.is_file():
         os.execv("/bin/bash", ["/bin/bash", str(run_script), *sys.argv[1:]])
     else:
+        # On Windows, try the venv there
+        win_venv = root_dir / ".venv" / "Scripts" / "python.exe"
+        if win_venv.is_file() and Path(sys.executable).resolve() != win_venv.resolve():
+            os.execv(str(win_venv), [str(win_venv), str(Path(__file__).resolve()), *sys.argv[1:]])
         sys.exit("Missing dependency: PySide6. Run ./run.sh or pip install -r requirements.txt")
 
 from cursor_shuffle.app import main

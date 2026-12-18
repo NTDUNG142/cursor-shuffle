@@ -16,6 +16,7 @@ lost .ani frames/delays and broken PNG frames creep in. Instead:
   (win2xcur exits 0 even when an individual file fails, so the exit code
   alone is never trusted).
 """
+
 from __future__ import annotations
 
 import os
@@ -199,16 +200,7 @@ def map_windows_filename(filename: str) -> str | None:
 # ---------------------------------------------------------------------------
 
 def parse_install_inf(inf_path: Path) -> tuple[str | None, dict[str, str]]:
-    """Return ``(display_name, role -> filename)`` parsed from a Windows .inf.
-
-    Understands the classic cursor-scheme INF layout (``[Strings]`` variable
-    substitutions plus ``...\\Cursors\\Schemes\"`` registry entries) as well as
-    simple ``Role=file.cur`` lines. Never raises on malformed input.
-
-    Two-pass: real-world INF files conventionally put ``[Strings]`` at the
-    *end* of the file, after the registry entries that reference ``%VAR%``s —
-    so all strings are collected first, then entries are resolved.
-    """
+    """Return ``(display_name, role -> filename)`` parsed from a Windows .inf."""
     try:
         raw = inf_path.read_bytes()
     except OSError:
@@ -236,7 +228,6 @@ def parse_install_inf(inf_path: Path) -> tuple[str | None, dict[str, str]]:
     def substitute(value: str) -> str:
         def _rep(m: re.Match) -> str:
             return strings.get(m.group(1).upper(), m.group(0))
-
         return re.sub(r"%([^%]+)%", _rep, value)
 
     # Pass 2: resolve registry entries / simple assignments with full strings.
@@ -248,49 +239,61 @@ def parse_install_inf(inf_path: Path) -> tuple[str | None, dict[str, str]]:
         quoted = re.findall(r'"([^"]*)"', line)
         if quoted and any("cursors" in q.lower() and "schemes" in q.lower() for q in quoted):
             # Registry entry: HKLM,"...\\Cursors\\Schemes","<Role>",flags,"%VAR%"
-            if len(quoted) >= 3:
-                value_name = quoted[1].strip()
-                data_value = substitute(quoted[2].strip())
-                if value_name.lower() in ("(default)", ""):
-                    if data_value and not data_value.lower().endswith((".cur", ".ani")) \
-                            and "%" not in data_value:
-                        display_name = display_name or data_value
-                    continue
-                if data_value.lower().endswith((".cur", ".ani")):
-                    role = map_windows_filename(value_name)
-                    if role and role not in role_files:
-                        role_files[role] = Path(data_value.replace("\\", "/")).name
-                elif display_name is None and data_value and "%" not in data_value:
-                    display_name = data_value
-            continue
-
-        if "=" in line:
+            if len(quoted) >= 4:
+                role = quoted[2]
+                filename = substitute(quoted[3])
+                if role and filename:
+                    role_files[role] = filename
+        elif "=" in line and not line.startswith("["):
+            # Simple Role=file.cur
+            role, filename = line.split("=", 1)
+            role = role.strip()
+            filename = substitute(filename.strip().strip('"'))
+            if role and filename:
+                role_files[role] = filename
+        elif entry_section == "default" and "=" in line:
+            # Sometimes display name is in [Default]
             key, value = line.split("=", 1)
-            value = substitute(value.strip().strip('"'))
-            if value.lower().endswith((".cur", ".ani")):
-                role = map_windows_filename(key.strip())
-                if role and role not in role_files:
-                    role_files[role] = Path(value.replace("\\", "/")).name
-            elif display_name is None and _normalise_key(key) in ("schemename", "themename", "name"):
-                display_name = value or None
+            if key.strip().lower() in ("name", "displayname", "description"):
+                display_name = substitute(value.strip().strip('"'))
 
-    if display_name is None:
-        for key in ("S_NAME", "SCHEMENAME", "THEMENAME"):
-            if strings.get(key):
-                display_name = strings[key]
-                break
     return display_name, role_files
 
 
 # ---------------------------------------------------------------------------
-# win2xcur detection & invocation
+# win2xcur location & conversion
 # ---------------------------------------------------------------------------
 
-# Two-step install commands shown in the in-app setup guide and the README.
-# Step 1 installs the OS prerequisite (pipx + the ImageMagick/MagickWand
-# shared library win2xcur loads at runtime); step 2 installs win2xcur itself
-# with pipx, avoiding PEP 668 "externally-managed-environment" errors.
-WIN2XCUR_SETUP_COMMANDS: dict[str, tuple[str, str]] = {
+WIN2XCUR_DISTRO_IDS: dict[str, str] = {
+    "ubuntu": "ubuntu",
+    "debian": "debian",
+    "kali": "debian",
+    "mint": "ubuntu",
+    "pop": "ubuntu",
+    "elementary": "ubuntu",
+    "zorin": "ubuntu",
+    "fedora": "fedora",
+    "rhel": "fedora",
+    "rocky": "fedora",
+    "almalinux": "fedora",
+    "centos": "fedora",
+    "arch": "arch",
+    "manjaro": "arch",
+    "endeavouros": "arch",
+    "opensuse": "opensuse",
+    "opensuse-tumbleweed": "opensuse",
+    "opensuse-leap": "opensuse",
+    "alpine": "alpine",
+    "void": "void",
+    "nixos": "nixos",
+    "gentoo": "gentoo",
+}
+
+WIN2XCUR_SETUP_COMMANDS: dict[str, tuple[str, ...]] = {
+    "ubuntu": (
+        "sudo apt update && sudo apt install -y pipx imagemagick",
+        "pipx install win2xcur",
+    ),
     "debian": (
         "sudo apt update && sudo apt install -y pipx imagemagick",
         "pipx install win2xcur",
@@ -311,29 +314,14 @@ WIN2XCUR_SETUP_COMMANDS: dict[str, tuple[str, str]] = {
         "sudo apk add pipx imagemagick imagemagick-jpeg",
         "pipx install win2xcur",
     ),
-    "other": (
-        "python3 -m pip install --user pipx && python3 -m pipx ensurepath  # then install ImageMagick (libMagickWand) with your package manager",
+    "generic": (
+        "# Install ImageMagick (libMagickWand) and pipx for your distro",
         "pipx install win2xcur",
     ),
 }
-WIN2XCUR_DISTRO_IDS: tuple[str, ...] = ("debian", "fedora", "arch", "opensuse", "alpine", "other")
-
-
-class Win2xcurNotFoundError(RuntimeError):
-    """Raised when no win2xcur executable can be located on this machine."""
-
-    def __init__(self, searched: list[str] | None = None):
-        self.searched = list(searched or [])
-        searched_text = "\n".join(f"  - {p}" for p in self.searched) or "  - (no paths)"
-        super().__init__(tr("win2xcur_not_found", paths=searched_text))
-
-
-class Win2xcurConversionError(RuntimeError):
-    """Raised when win2xcur runs but produces no valid Xcursor output."""
 
 
 def win2xcur_search_paths() -> list[Path]:
-    """Well-known fallback locations, in priority order (after ``$PATH``)."""
     return [
         Path.home() / ".local" / "bin" / "win2xcur",
         Path("/usr/local/bin/win2xcur"),
@@ -342,132 +330,70 @@ def win2xcur_search_paths() -> list[Path]:
 
 
 def find_win2xcur() -> Path | None:
-    """Locate the win2xcur executable.
-
-    Order: ``shutil.which("win2xcur")`` (the user's ``$PATH``), then
-    ``~/.local/bin/win2xcur`` (where ``pipx`` installs it), then
-    ``/usr/local/bin/win2xcur``, then ``/usr/bin/win2xcur``. The explicit
-    fallbacks matter for AppImages launched from the GNOME app grid, which
-    commonly start without the shell's ``$PATH`` (no ``~/.local/bin``).
-    """
-    found = shutil.which("win2xcur")
-    if found:
-        return Path(found).expanduser()
-    for candidate in win2xcur_search_paths():
-        try:
-            if candidate.is_file() and os.access(candidate, os.X_OK):
-                return candidate
-        except OSError:
-            continue
+    if (exe := shutil.which("win2xcur")):
+        return Path(exe)
+    for p in win2xcur_search_paths():
+        if p.is_file() and os.access(p, os.X_OK):
+            return p
     return None
 
 
-def _validate_xcursor_file(path: Path) -> bool:
-    """Minimal structural validation of an Xcursor file (header + TOC fits).
+class Win2xcurNotFoundError(Exception):
+    def __init__(self, searched: list[str]) -> None:
+        self.searched = searched
+        super().__init__("win2xcur not found in: " + ", ".join(searched))
 
-    This is deliberately only a sanity check on win2xcur's output — it does
-    not decode any pixels. win2xcur reports per-file failures on stdout yet
-    still exits 0, so output must be verified file by file.
-    """
+
+class Win2xcurConversionError(Exception):
+    def __init__(self, file: Path, message: str) -> None:
+        self.file = file
+        self.message = message
+        super().__init__(f"win2xcur failed for {file}: {message}")
+
+
+def validate_xcursor_header(path: Path) -> bool:
     try:
-        size = path.stat().st_size
-        with open(path, "rb") as fh:
-            header = fh.read(16)
+        with path.open("rb") as f:
+            magic = f.read(4)
+            return magic == b"Xcur"
     except OSError:
         return False
-    if len(header) < 16 or size < 28:
-        return False
-    try:
-        magic, header_size, _version, ntoc = struct.unpack("<4sIII", header)
-    except struct.error:
-        return False
-    return (
-        magic == b"Xcur"
-        and 16 <= header_size <= 4096
-        and 0 < ntoc <= 4096
-        and size >= header_size + ntoc * 12
-    )
 
 
-def _friendly_conversion_error(source_name: str, output_text: str, returncode: int | None) -> str:
-    text = (output_text or "").strip()
-    tail = "\n".join(text.splitlines()[-8:]) if text else tr("win2xcur_no_output")
-    lines = [tr("win2xcur_convert_failed", name=source_name)]
-    lowered = text.lower()
-    if "magickwand" in lowered or "libmagick" in lowered or "shared library" in lowered \
-            or "cannot open shared object" in lowered or "no module named" in lowered:
-        lines.append(tr("win2xcur_magick_missing"))
-    elif "permission denied" in lowered:
-        lines.append(tr("win2xcur_permission_denied"))
-    if returncode not in (None, 0):
-        lines.append(tr("win2xcur_exit_code", code=returncode))
-    lines.append(f"---\n{tail}")
-    return "\n".join(lines)
-
-
-def convert_with_win2xcur(
-    src: Path,
-    dest: Path,
-    *,
-    win2xcur_path: Path | None = None,
-    timeout: float = 120.0,
-) -> Path:
-    """Convert one .cur/.ani file to an Xcursor file at ``dest`` via win2xcur.
-
-    Runs ``win2xcur <src> -o <tmpdir>`` in a scratch directory, then locates
-    and validates the produced Xcursor before copying it to ``dest`` (the
-    output file win2xcur creates is named after the input stem).
-    Raises :class:`Win2xcurNotFoundError` / :class:`Win2xcurConversionError`.
-    """
+def convert_with_win2xcur(src: Path, dest: Path, win2xcur_path: Path | None = None) -> None:
     exe = Path(win2xcur_path).expanduser() if win2xcur_path else find_win2xcur()
     if exe is None:
-        raise Win2xcurNotFoundError(
-            ["$PATH (shutil.which)", *[str(p) for p in win2xcur_search_paths()]]
-        )
+        raise Win2xcurNotFoundError(["$PATH (shutil.which)", *[str(p) for p in win2xcur_search_paths()]])
 
-    dest.parent.mkdir(parents=True, exist_ok=True)
+    # win2xcur output goes to a directory; we want a specific output file.
+    # Use a temp dir and then move the generated file.
     with tempfile.TemporaryDirectory(prefix="cursor-shuffle-win2xcur-") as tmp:
-        outdir = Path(tmp) / "out"
-        outdir.mkdir()
+        tmp_path = Path(tmp)
+        cmd = [str(exe), str(src), "-o", str(tmp_path)]
         try:
-            proc = subprocess.run(
-                [str(exe), str(src), "-o", str(outdir)],
-                capture_output=True, text=True, timeout=timeout,
-            )
-        except subprocess.TimeoutExpired as exc:
-            raise Win2xcurConversionError(
-                tr("win2xcur_timeout", seconds=timeout, name=src.name)
-            ) from exc
-        except OSError as exc:
-            raise Win2xcurConversionError(
-                _friendly_conversion_error(
-                    src.name, tr("win2xcur_launch_failed", exe=exe, error=exc), None
-                )
-            ) from exc
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        except subprocess.TimeoutExpired:
+            raise Win2xcurConversionError(src, "timeout")
+        except OSError as e:
+            raise Win2xcurConversionError(src, f"failed to execute: {e}")
 
-        combined = "\n".join(part for part in (proc.stdout or "", proc.stderr or "") if part).strip()
-        candidates: list[Path] = []
-        for cand in (outdir / src.stem, outdir / src.name, dest):
-            if cand not in candidates:
-                candidates.append(cand)
-        try:
-            candidates += [p for p in sorted(outdir.iterdir()) if p.is_file()]
-        except OSError:
-            pass
-        for cand in candidates:
-            if _validate_xcursor_file(cand):
-                if cand.resolve() != dest.resolve() if dest.exists() else True:
-                    shutil.copy2(cand, dest)
-                if _validate_xcursor_file(dest):
-                    return dest
-        raise Win2xcurConversionError(
-            _friendly_conversion_error(src.name, combined, proc.returncode)
-        )
+        if result.returncode != 0:
+            raise Win2xcurConversionError(src, result.stderr.strip() or result.stdout.strip())
 
+        # Find the generated cursor file (should be named after the role)
+        generated = list(tmp_path.glob("*.cursor")) + list(tmp_path.glob("*"))
+        if not generated:
+            raise Win2xcurConversionError(src, "no output file produced")
 
-# ---------------------------------------------------------------------------
-# Pack discovery & theme building
-# ---------------------------------------------------------------------------
+        # Use the first valid Xcursor file
+        for gen in generated:
+            if validate_xcursor_header(gen):
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(gen), str(dest))
+                return
+
+        raise Win2xcurConversionError(src, "no valid Xcursor output")
+
 
 def _safe_extract_zip(zip_path: Path, dest: Path) -> None:
     dest.mkdir(parents=True, exist_ok=True)
@@ -481,7 +407,6 @@ def _safe_extract_zip(zip_path: Path, dest: Path) -> None:
 
 
 def _find_pack_group(root: Path) -> tuple[Path, list[Path], Path | None]:
-    """Pick the directory most likely to be the Windows pack root."""
     groups: dict[Path, list[Path]] = {}
     inf_candidates: list[Path] = []
     for dirpath, dirnames, filenames in os.walk(root):
@@ -506,7 +431,6 @@ def _find_pack_group(root: Path) -> tuple[Path, list[Path], Path | None]:
     group_dir, files = min(groups.items(), key=score)
     inf_path = next((inf for inf in inf_candidates if inf.parent == group_dir), None)
     if inf_path is None and inf_candidates:
-        # Prefer the shallowest install.inf anywhere in the pack.
         inf_path = min(inf_candidates, key=lambda p: len(p.parts))
     return group_dir, files, inf_path
 
@@ -535,12 +459,7 @@ def build_windows_theme(
     win2xcur_path: Path | None = None,
 ) -> WindowsImportResult:
     """Convert a Windows cursor pack (zip / folder / single file) into an
-    Xcursor theme installed under ``install_root``.
-
-    ``progress`` is an optional ``callable(percent: int, message: str)``. It
-    may raise :class:`WindowsImportCancelled` to abort cleanly.
-    """
-
+    Xcursor theme installed under ``install_root``."""
     def report(pct: int, message: str) -> None:
         if progress is not None:
             progress(pct, message)
@@ -607,7 +526,6 @@ def build_windows_theme(
         # Numeric files (01.cur .. 15.cur) in scheme order, as a last resort.
         missing = [r for r in CANONICAL_ROLES if r not in role_to_file]
         if missing and len(group_files) >= len(missing):
-            stem_num = re.fullmatch(r"(\d+)", _normalise_key(group_files[0].stem)) if group_files else None
             numeric = []
             for f in group_files:
                 m = re.fullmatch(r"(\d+)", _normalise_key(f.stem))
@@ -622,7 +540,6 @@ def build_windows_theme(
                     idx = _num - 1
                     if 0 <= idx < len(order) and order[idx] not in role_to_file:
                         role_to_file[order[idx]] = f
-            _ = stem_num
 
         if not role_to_file:
             raise ValueError(tr("win_import_unmapped"))
@@ -648,8 +565,6 @@ def build_windows_theme(
                     tr("win_import_converting", name=src_file.name, role=role),
                 )
                 dest_file = cursors_dir / role
-                # Conversion is delegated entirely to win2xcur (hotspot and
-                # animation handling included); output is validated inside.
                 convert_with_win2xcur(src_file, dest_file, win2xcur_path=win2xcur_exe)
                 converted += 1
 

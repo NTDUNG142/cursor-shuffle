@@ -1,61 +1,59 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
   <id>io.github.tx207.cursor-shuffle</id>
-  <metadata_license>CC0-1.0</metadata_license>
-  <project_license>GPL-3.0-only</project_license>
   <name>Cursor Shuffle</name>
-  <summary>Shuffle Xcursor themes on GNOME, with Windows cursor import</summary>
-  <developer id="io.github.tx207">
-    <name>tx207</name>
-  </developer>
+  <summary>Shuffle, preview, and import cursor themes</summary>
   <description>
-    <p>Cursor Shuffle manages, previews, and rotates Xcursor themes on Linux desktops with first-class GNOME (Wayland/X11) and Flatpak integration. Windows cursor packs (.cur/.ani, with install.inf) can be imported directly from the app on native installs — no manual conversion step.</p>
+    <p>Cursor Shuffle lets you manage, preview, and randomly rotate Xcursor themes on Linux (GNOME Wayland/X11, KDE, XFCE, Hyprland) and Windows.</p>
+    <p>Features:</p>
     <ul>
-      <li>One non-repeating Shuffle Bag mechanism, fired by six selectable trigger situations: time interval, after N Shuffle presses, on startup, at fixed times of day, per cursor-function randomisation, and when the machine is idle — each with its own tunable, safely clamped parameters and conflict warnings</li>
-      <li>Pin a fixed pack per cursor role: that role always uses the chosen pack's cursor, whatever the current draw picks</li>
-      <li>Windows cursor import via win2xcur (native installs): converts .cur/.ani packs to Xcursor, generates the 15 canonical roles, alias symlinks, and index.theme</li>
-      <li>Portable backup and restore: export every user theme plus your settings to one ZIP and restore it on another machine or distribution</li>
-      <li>Live animated Xcursor preview with parent-theme inheritance and dark/light backdrop; the hover cursor is the exact preview image at its displayed size</li>
-      <li>Background theme scanning, preview decoding, and conversion with progress dialogs and an LRU thumbnail/frame cache — the UI never freezes</li>
-      <li>Safe archive extraction with path-traversal and symlink validation</li>
-      <li>A first-run guide points you to BLZ's official cursor-pack channels with one-click import afterwards</li>
+      <li>One random mechanism (Shuffle Bag) with six trigger situations</li>
+      <li>Pin a fixed cursor per role (pointer, text, wait, …)</li>
+      <li>Built-in Windows .cur/.ani import with automatic Xcursor conversion</li>
+      <li>Live cursor previews with hotspot and animation</li>
+      <li>Deep desktop integration: GNOME, KDE, XFCE, Hyprland, GTK3/4</li>
+      <li>Backup &amp; restore across distributions</li>
+      <li>System tray, global hotkey, autostart</li>
     </ul>
   </description>
-  <screenshots>
-    <screenshot type="default">
-      <caption>Browse, preview, and apply Xcursor themes</caption>
-      <image>https://raw.githubusercontent.com/tx207/cursor-shuffle/v1.0.0/assets/screenshot-main.png</image>
-    </screenshot>
-    <screenshot>
-      <caption>Configure shuffle trigger situations, per-role pins, and GNOME integration</caption>
-      <image>https://raw.githubusercontent.com/tx207/cursor-shuffle/v1.0.0/assets/screenshot-automation.png</image>
-    </screenshot>
-  </screenshots>
-  <categories>
-    <category>Settings</category>
-    <category>DesktopSettings</category>
-  </categories>
-  <keywords>
-    <keyword>cursor</keyword>
-    <keyword>theme</keyword>
-    <keyword>shuffle</keyword>
-    <keyword>xcursor</keyword>
-    <keyword>windows import</keyword>
-    <keyword>blz</keyword>
-  </keywords>
-  <launchable type="desktop-id">io.github.tx207.cursor-shuffle.desktop</launchable>
+  <project_license>GPL-3.0-only</project_license>
+  <developer_name>tx207</developer_name>
   <url type="homepage">https://github.com/tx207/cursor-shuffle</url>
   <url type="bugtracker">https://github.com/tx207/cursor-shuffle/issues</url>
-  <url type="vcs-browser">https://github.com/tx207/cursor-shuffle</url>
-  <provides>
-    <binary>cursor-shuffle</binary>
-  </provides>
-  <content_rating type="oars-1.1" />
+  <url type="help">https://github.com/tx207/cursor-shuffle#readme</url>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/tx207/cursor-shuffle/main/assets/screenshot-main.png</image>
+      <caption>Main window — theme library and cursor previews</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/tx207/cursor-shuffle/main/assets/screenshot-automation.png</image>
+      <caption>Automation tab — shuffle triggers and per-role pinning</caption>
+    </screenshot>
+  </screenshots>
   <releases>
-    <release version="1.0.0" date="2026-12-16">
+    <release version="1.1.0" date="2026-12-17">
       <description>
-        <p>Cursor Shuffle v1.0.0</p>
+        <p>Windows support added: native Registry-based theme management, NSIS installer, portable ZIP.</p>
       </description>
     </release>
   </releases>
+  <provides>
+    <binary>cursor-shuffle</binary>
+  </provides>
+  <keywords>
+    <keyword>cursor</keyword>
+    <keyword>mouse</keyword>
+    <keyword>pointer</keyword>
+    <keyword>xcursor</keyword>
+    <keyword>theme</keyword>
+    <keyword>gnome</keyword>
+    <keyword>windows</keyword>
+    <keyword>shuffle</keyword>
+  </keywords>
+  <categories>
+    <category>Settings</category>
+    <category>DesktopSettings</category>
+    <category>Utility</category>
+  </categories>
 </component>

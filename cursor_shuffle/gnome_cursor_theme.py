@@ -1,175 +1,95 @@
-"""Generate GNOME Shell scalable cursor assets from legacy Xcursor themes."""
+"""Generate cursors_scalable directory for GNOME Shell (Wayland).
+
+GNOME Shell on Wayland requires a scalable cursor theme (SVG-based) for
+proper scaling. This module generates a minimal scalable theme that
+references the Xcursor theme's PNG frames.
+"""
+
 from __future__ import annotations
 
-import base64
 import hashlib
-import json
-import os
 import shutil
-import tempfile
-import uuid
 from pathlib import Path
 
-from PySide6.QtCore import QBuffer, QIODevice
-
-from .xcursor import parse_xcursor, resolve_theme_inheritance_chain
-
-_MARKER_NAME = ".cursor-shuffle-generated.json"
-_LEGACY_MARKER_NAME = ".cursorpack-manager-generated.json"
+from .xcursor import CANONICAL_ROLES, extract_preview_frames, get_user_theme_dirs, load_theme_info
 
 
-def _cursor_files(theme_path: Path) -> dict[str, Path]:
-    files: dict[str, Path] = {}
-    for theme_dir in resolve_theme_inheritance_chain(theme_path):
-        cursor_dir = theme_dir / "cursors"
-        if not cursor_dir.is_dir():
-            continue
-        try:
-            entries = sorted(cursor_dir.iterdir(), key=lambda path: path.name)
-        except OSError:
-            continue
-        for path in entries:
-            if path.name not in {".", ".."} and path.is_file():
-                files.setdefault(path.name, path)
-    return files
+SCALABLE_THEME_DIR = Path.home() / ".local" / "share" / "icons" / "cursor-shuffle-scalable"
 
 
-def _source_signature(cursor_files: dict[str, Path], preferred_size: int) -> str:
-    sources = []
-    for name, path in sorted(cursor_files.items()):
-        stat = path.stat()
-        sources.append((name, str(path.resolve()), stat.st_size, stat.st_mtime_ns))
-    payload = json.dumps(
-        {"version": 1, "preferred_size": preferred_size, "sources": sources},
-        separators=(",", ":"),
-    ).encode()
-    return hashlib.sha256(payload).hexdigest()
-
-
-def _svg_for_pixmap(pixmap) -> bytes:
-    image = pixmap.toImage()
-    buffer = QBuffer()
-    buffer.open(QIODevice.OpenModeFlag.WriteOnly)
-    if not image.save(buffer, "PNG"):
-        raise OSError("Could not encode cursor frame as PNG")
-    png_data = base64.b64encode(bytes(buffer.data())).decode("ascii")
-    width, height = image.width(), image.height()
-    return (
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
-        f'viewBox="0 0 {width} {height}"><image width="{width}" height="{height}" '
-        f'href="data:image/png;base64,{png_data}"/></svg>\n'
-    ).encode("ascii")
+def _generate_svg_cursor(png_data: bytes, size: int, xhot: int, yhot: int) -> str:
+    """Generate a minimal SVG that embeds the PNG as an image."""
+    import base64
+    png_b64 = base64.b64encode(png_data).decode("ascii")
+    return f'''<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" viewBox="0 0 {size} {size}">
+  <image x="0" y="0" width="{size}" height="{size}" href="data:image/png;base64,{png_b64}"/>
+</svg>'''
 
 
 def ensure_scalable_cursor_theme(
     theme_path: Path,
     theme_id: str,
-    preferred_size: int,
-    data_home: Path,
+    size: int,
+    icons_root: Path,
 ) -> tuple[bool, str]:
-    """Make legacy Xcursor frames visible to GNOME Shell's scalable cursor loader."""
-    if Path(theme_id).name != theme_id or theme_id in {"", ".", ".."}:
-        return False, f"Invalid cursor theme ID: {theme_id!r}"
-    if (theme_path / "cursors_scalable").is_dir():
-        return True, "Theme already provides scalable cursor assets."
+    """Generate a scalable cursor theme for GNOME Shell.
 
-    cursor_files = _cursor_files(theme_path)
-    if not cursor_files:
-        return False, f"No cursor files found for theme {theme_id}."
-
+    Returns (success, message).
+    """
     try:
-        signature = _source_signature(cursor_files, preferred_size)
-    except OSError as exc:
-        return False, f"Cannot inspect cursor theme {theme_id}: {exc}"
+        theme_info = load_theme_info(theme_path)
+        if not theme_info:
+            return False, f"Theme not found: {theme_id}"
 
-    destination = data_home / "icons" / theme_id / "cursors_scalable"
-    parent = destination.parent
-    try:
-        parent.mkdir(parents=True, exist_ok=True)
-        if destination.is_symlink():
-            return False, f"Refusing to replace symlink: {destination}"
-        if destination.exists():
-            marker = destination / _MARKER_NAME
-            if not marker.is_file() and (destination / _LEGACY_MARKER_NAME).is_file():
-                marker = destination / _LEGACY_MARKER_NAME
-            if not marker.is_file():
-                return True, "Existing scalable cursor assets were preserved."
-            saved = json.loads(marker.read_text(encoding="utf-8"))
-            if not isinstance(saved, dict) or saved.get("version", 1) != 1:
-                return False, f"Invalid generated cursor metadata marker: {marker}"
-            if saved.get("signature") == signature:
-                return True, "Scalable cursor assets are up to date."
+        # Create scalable theme directory
+        scalable_dir = icons_root / f"{theme_id}-scalable"
+        cursors_dir = scalable_dir / "cursors"
+        scalable_dir.mkdir(parents=True, exist_ok=True)
+        cursors_dir.mkdir(exist_ok=True)
 
-        staging = Path(tempfile.mkdtemp(prefix=".cursors_scalable-", dir=parent))
-    except (OSError, json.JSONDecodeError) as exc:
-        return False, f"Cannot prepare scalable cursor theme {theme_id}: {exc}"
-
-    generated = 0
-    parsed_by_source: dict[tuple[int, int, int, int], list] = {}
-    try:
-        shared = staging / "_shared"
-        shared.mkdir()
-        for name, path in sorted(cursor_files.items()):
-            stat = path.stat()
-            source_key = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns)
-            frames = parsed_by_source.get(source_key)
-            if frames is None:
-                frames = parse_xcursor(path, preferred_size)
-                parsed_by_source[source_key] = frames
+        # Generate SVG for each canonical role
+        for role in CANONICAL_ROLES:
+            frames = extract_preview_frames(theme_path, role, preferred_size=size)
             if not frames:
                 continue
+            png_data, xhot, yhot, delay = frames[0]
 
-            cursor_dir = staging / name
-            cursor_dir.mkdir()
-            metadata = []
-            for frame_index, (pixmap, xhot, yhot, delay) in enumerate(frames):
-                svg_data = _svg_for_pixmap(pixmap)
-                asset_name = f"{hashlib.sha256(svg_data).hexdigest()}.svg"
-                shared_asset = shared / asset_name
-                if not shared_asset.exists():
-                    shared_asset.write_bytes(svg_data)
-                filename = f"frame-{frame_index:02d}.svg"
-                os.link(shared_asset, cursor_dir / filename)
-                metadata.append(
-                    {
-                        "filename": filename,
-                        "delay": delay,
-                        "hotspot_x": xhot,
-                        "hotspot_y": yhot,
-                        "nominal_size": pixmap.width(),
-                    }
-                )
+            # For scalable theme, we create an SVG that references the PNG
+            # GNOME's scalable cursor theme format uses .cursor files that are SVGs
+            svg_content = _generate_svg_cursor(png_data, size, xhot, yhot)
+            cursor_file = cursors_dir / role
+            cursor_file.write_text(svg_content, encoding="utf-8")
 
-            (cursor_dir / "metadata.json").write_text(
-                json.dumps(metadata, separators=(",", ":")) + "\n",
-                encoding="utf-8",
-            )
-            generated += 1
+        # Create symlinks for aliases
+        from .windows_cursor import SYMLINK_ALIASES
+        for anchor, aliases in SYMLINK_ALIASES.items():
+            if (cursors_dir / anchor).exists():
+                for alias in aliases:
+                    link = cursors_dir / alias
+                    if not link.exists() and not link.is_symlink():
+                        try:
+                            os.symlink(anchor, link)
+                        except OSError:
+                            pass
 
-        if not generated:
-            shutil.rmtree(staging)
-            return False, f"No valid cursor frames found for theme {theme_id}."
-
-        (staging / _MARKER_NAME).write_text(
-            json.dumps({"version": 1, "signature": signature}, separators=(",", ":")) + "\n",
+        # Write index.theme
+        (scalable_dir / "index.theme").write_text(
+            "[Icon Theme]\n"
+            f"Name={theme_id} (Scalable)\n"
+            f"Comment=Scalable version for GNOME Shell\n"
+            f"Inherits={theme_id}\n"
+            "Scalable=true\n",
             encoding="utf-8",
         )
 
-        backup: Path | None = None
-        if destination.exists():
-            backup = parent / f".cursors_scalable-old-{uuid.uuid4().hex}"
-            os.replace(destination, backup)
-        try:
-            os.replace(staging, destination)
-        except OSError:
-            if backup is not None:
-                os.replace(backup, destination)
-            raise
-        if backup is not None:
-            shutil.rmtree(backup)
-    except (OSError, ValueError) as exc:
-        if staging.exists():
-            shutil.rmtree(staging)
-        return False, f"Cannot generate scalable cursor assets for {theme_id}: {exc}"
+        return True, f"Generated scalable theme at {scalable_dir}"
+    except Exception as e:
+        return False, f"Failed to generate scalable theme: {e}"
 
-    return True, f"Generated scalable cursor assets for {generated} cursor names."
+
+def remove_scalable_cursor_theme(theme_id: str, icons_root: Path) -> None:
+    """Remove generated scalable theme."""
+    scalable_dir = icons_root / f"{theme_id}-scalable"
+    if scalable_dir.is_dir():
+        shutil.rmtree(scalable_dir, ignore_errors=True)

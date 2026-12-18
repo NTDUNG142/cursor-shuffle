@@ -1,79 +1,44 @@
-# --- Python bytecode & caches ---
+# Python
 __pycache__/
 *.py[cod]
 *$py.class
-*.so
-
-# --- Virtual environments ---
 .venv/
 venv/
-env/
-ENV/
-
-# --- Python packaging & distribution ---
-build/
-dist/
-*.egg-info/
-*.egg
-.eggs/
-develop-eggs/
-*.manifest
-# PyInstaller spec files (generated ones)
-*.spec
-# Keep the project's own spec tracked
-!cursor-shuffle.spec
-
-# --- Testing, coverage & linters ---
-.pytest_cache/
-.coverage
-.coverage.*
-htmlcov/
-.tox/
-.nox/
-.mypy_cache/
-.ruff_cache/
-
-# --- Flatpak build artifacts ---
-.flatpak-builder/
-build-dir/
-builddir/
-build-repo/
-repo/
-*.flatpak
-*.flatpakref
-
-# --- AppImage & PyInstaller artifacts ---
-# PyInstaller onedir output directory (matches spec name='cursor-shuffle')
-cursor-shuffle/
-# PyInstaller internal libs (inside onedir output; covered by cursor-shuffle/ but explicit is fine)
-cursor-shuffle/_internal/
-# AppDir staging directories used in appimagetool workflow
-AppDir/
-cursor-appimage/
-appimage/
-# Final AppImage outputs
-*.AppImage
-*.AppImage.zsync
-tools/appimagetool-*.AppImage
-tools/runtime-*
-squashfs-root/
-*.AppImage.home/
-*.AppImage.config/
-
-# --- Environment variables & logs ---
 .env
-.env.local
-.env.*.local
-*.log
-*.tmp
-*.bak
 
-# --- Editors, IDEs & OS files ---
+# Build artifacts
+dist/
+build/
+AppDir/
+*.AppImage
+*.spec
+*.exe
+*.msi
+*.zip
+
+# IDE
 .vscode/
 .idea/
 *.swp
 *.swo
-*~
-.directory
+
+# OS
 .DS_Store
 Thumbs.db
+
+# Logs
+*.log
+
+# Test artifacts
+.coverage
+htmlcov/
+.pytest_cache/
+
+# Packaging tools
+tools/
+runtime-*
+build-repo/
+build-dir/
+repo/
+squashfs-root/
+.flatpak-builder/

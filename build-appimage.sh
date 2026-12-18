@@ -15,7 +15,7 @@ cd "$ROOT"
 
 APP_ID="io.github.tx207.cursor-shuffle"
 APP_NAME="Cursor_Shuffle"
-VERSION="$(.venv/bin/python -c 'from cursor_shuffle import APP_VERSION; print(APP_VERSION)' 2>/dev/null || printf '1.0.0')"
+VERSION="$(".venv/bin/python" -c 'from cursor_shuffle import APP_VERSION; print(APP_VERSION)' 2>/dev/null || printf '1.1.0')"
 ARCH="$(uname -m)"
 case "$ARCH" in
     amd64) ARCH="x86_64" ;;
@@ -128,9 +128,9 @@ if [ -n "$APPIMAGE_PATH" ] && [ -f "$APPIMAGE_PATH" ] && [ -x "$APPIMAGE_PATH" ]
         -e 's/\\/\\\\/g' \
         -e 's/"/\\"/g' \
         -e 's/`/\\`/g' \
-        -e 's/\$/\\\$/g')"
+        -e 's/\$/\\$/g')"
 
-    if mkdir -p "$APPLICATIONS_DIR" "$ICONS_DIR" &&
+    if mkdir -p "$APPLICATIONS_DIR" "$ICONS_DIR" && \
         cp "$HERE/usr/share/icons/hicolor/scalable/apps/$APP_ID.svg" "$ICON_FILE"; then
         DESKTOP_TMP="$DESKTOP_FILE.tmp.$$"
         if cat > "$DESKTOP_TMP" <<DESKTOP
@@ -148,7 +148,7 @@ DESKTOP
         then
             mv "$DESKTOP_TMP" "$DESKTOP_FILE"
             if command -v update-desktop-database >/dev/null 2>&1; then
-                update-desktop-database "$APPLICATIONS_DIR" ||
+                update-desktop-database "$APPLICATIONS_DIR" || \
                     echo "Warning: failed to refresh desktop application database." >&2
             fi
         else

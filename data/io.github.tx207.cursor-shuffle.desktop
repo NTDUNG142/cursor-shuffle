@@ -1,10 +1,10 @@
 [Desktop Entry]
 Type=Application
 Name=Cursor Shuffle
-Comment=Manage, preview, and rotate Xcursor themes on GNOME & Linux
-Exec=cursor-shuffle
+Comment=Shuffle Xcursor themes on GNOME — import Windows cursors natively
+Exec=cursor-shuffle %U
 Icon=io.github.tx207.cursor-shuffle
 Terminal=false
 Categories=Settings;DesktopSettings;
-Keywords=cursor;mouse;pointer;xcursor;theme;gnome;
+Keywords=cursor;mouse;pointer;xcursor;theme;gnome;shuffle;
 StartupNotify=true

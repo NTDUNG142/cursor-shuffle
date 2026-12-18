@@ -12,6 +12,7 @@ import sys
 import time
 
 from . import APP_ID, APP_NAME, APP_SLUG, APP_VERSION
+from .platform_factory import get_backend
 from .randomizer import (
     LEGACY_MODE_TO_TRIGGERS,
     TRIGGER_IDS,
@@ -38,10 +39,12 @@ def run_headless_cli(args: list[str]) -> int:
         print(f"{APP_NAME} {APP_VERSION}")
         return 0
 
-    if "--status" in args:
-        from .platform_backend import send_ipc_command  # lazy Qt import
+    backend = get_backend()
 
-        sent, resp = send_ipc_command("STATUS")
+    if "--status" in args:
+        from .platform_factory import get_backend
+
+        sent, resp = backend.send_ipc_command("STATUS")
         if sent:
             print(resp)
             return 0
@@ -78,9 +81,8 @@ def run_headless_cli(args: list[str]) -> int:
             print(f"Unknown trigger(s) {args[idx + 1]!r} (valid: {', '.join(TRIGGER_IDS)})",
                   file=sys.stderr)
             return 2
-        from .platform_backend import send_ipc_command
 
-        sent, resp = send_ipc_command("SETTRIGGERS:" + ",".join(wanted))
+        sent, resp = backend.send_ipc_command("SETTRIGGERS:" + ",".join(wanted))
         if sent:
             print(resp)
             return 0
@@ -105,9 +107,8 @@ def run_headless_cli(args: list[str]) -> int:
             print(f"Unknown shuffle mode {mode_id!r} (valid: {', '.join(LEGACY_MODE_TO_TRIGGERS)})",
                   file=sys.stderr)
             return 2
-        from .platform_backend import send_ipc_command
 
-        sent, resp = send_ipc_command(f"SETMODE:{mode_id}")
+        sent, resp = backend.send_ipc_command(f"SETMODE:{mode_id}")
         if sent:
             print(resp)
             return 0
@@ -126,9 +127,8 @@ def run_headless_cli(args: list[str]) -> int:
             print("Missing integer size (16-64) after --size", file=sys.stderr)
             return 2
         size_val = max(16, min(64, int(args[idx + 1])))
-        from .platform_backend import send_ipc_command
 
-        sent, resp = send_ipc_command(f"SIZE:{size_val}")
+        sent, resp = backend.send_ipc_command(f"SIZE:{size_val}")
         if sent:
             print(resp)
             return 0
@@ -145,9 +145,7 @@ def run_headless_cli(args: list[str]) -> int:
 
     force = "--shuffle-force" in args
     if "--random" in args or force:
-        from .platform_backend import send_ipc_command
-
-        sent, resp = send_ipc_command("RANDOM_FORCE" if force else "RANDOM")
+        sent, resp = backend.send_ipc_command("RANDOM_FORCE" if force else "RANDOM")
         if sent:
             print(resp)
             return 0
@@ -189,9 +187,8 @@ def run_headless_cli(args: list[str]) -> int:
             print("Missing theme ID after --apply", file=sys.stderr)
             return 2
         tid = args[idx + 1]
-        from .platform_backend import send_ipc_command
 
-        sent, resp = send_ipc_command(f"APPLY:{tid}")
+        sent, resp = backend.send_ipc_command(f"APPLY:{tid}")
         if sent:
             print(resp)
             return 0
@@ -217,17 +214,16 @@ def main() -> None:
     # GUI path: import Qt / the window only now.
     from PySide6.QtWidgets import QApplication
 
-    from .platform_backend import send_ipc_command
-    from .ui import CURSOR_SHUFFLE_STYLESHEET, MainWindow
+    backend = get_backend()
 
     background_mode = "--background" in args
 
     if not background_mode:
-        sent, _ = send_ipc_command("SHOW")
+        sent, _ = backend.send_ipc_command("SHOW")
         if sent:
             sys.exit(0)
     else:
-        sent, _ = send_ipc_command("STATUS")
+        sent, _ = backend.send_ipc_command("STATUS")
         if sent:
             sys.exit(0)
 
@@ -237,6 +233,9 @@ def main() -> None:
     app.setOrganizationName("tx207")
     app.setApplicationVersion(APP_VERSION)
     app.setDesktopFileName(APP_ID)
+
+    from .ui import CURSOR_SHUFFLE_STYLESHEET, MainWindow
+
     app.setStyleSheet(CURSOR_SHUFFLE_STYLESHEET)
 
     w = MainWindow(start_hidden=background_mode)

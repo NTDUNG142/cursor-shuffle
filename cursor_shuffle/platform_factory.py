@@ -1,0 +1,68 @@
+"""Platform backend factory — selects Linux/Windows implementation at runtime."""
+
+from __future__ import annotations
+
+import sys
+from abc import ABC, abstractmethod
+from typing import Protocol
+
+# Import shared types
+from .randomizer import CANONICAL_ROLES
+
+
+class PlatformBackend(Protocol):
+    """Protocol defining the platform backend interface."""
+
+    def apply_theme(self, theme_id: str, size: int) -> tuple[bool, list[str]]: ...
+
+    def session_display_info(self) -> tuple[str, str]: ...
+
+    def detect_tray_support(self) -> tuple[bool, str]: ...
+
+    def build_cli_command(self, args: str, entry_script: str | None = None) -> str: ...
+
+    def set_autostart_enabled(self, enabled: bool, entry_script: str | None = None) -> tuple[bool, str]: ...
+
+    def is_autostart_enabled(self) -> bool: ...
+
+    def set_desktop_launcher_installed(self, enabled: bool, entry_script: str | None = None) -> tuple[bool, str]: ...
+
+    def is_desktop_launcher_installed(self) -> bool: ...
+
+    def send_ipc_command(self, command: str, timeout_ms: int = 350) -> tuple[bool, str]: ...
+
+    def can_listen_global_mouse_clicks(self) -> tuple[bool, str]: ...
+
+    def idle_seconds(self) -> float | None: ...
+
+    def idle_supported(self) -> bool: ...
+
+    def set_global_shortcut(self, shortcut: str) -> tuple[bool, str]: ...
+
+    def remove_global_shortcut(self) -> tuple[bool, str]: ...
+
+
+# Runtime backend instance (set by get_backend)
+_backend_instance: PlatformBackend | None = None
+
+
+def get_backend() -> PlatformBackend:
+    """Return the platform-appropriate backend instance (singleton)."""
+    global _backend_instance
+    if _backend_instance is not None:
+        return _backend_instance
+
+    if sys.platform == "win32":
+        from .windows.platform_backend import WindowsBackend
+        _backend_instance = WindowsBackend()
+    else:
+        from .platform_backend import LinuxBackend
+        _backend_instance = LinuxBackend()
+
+    return _backend_instance
+
+
+def reset_backend_for_testing() -> None:
+    """Reset the cached backend (for tests only)."""
+    global _backend_instance
+    _backend_instance = None
