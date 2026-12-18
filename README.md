@@ -22,19 +22,19 @@
 **Installer (recommended):**
 ```powershell
 # Download from GitHub Releases
-# Run: Cursor_Shuffle_Setup_1.1.0_x64.exe
+# Run: Cursor_Shuffle_Setup_1.0.1_x64.exe
 ```
 
 **Portable:**
 ```powershell
-# Download Cursor_Shuffle_Portable_1.1.0_x64.zip
+# Download Cursor_Shuffle_Portable_1.0.1_x64.zip
 # Extract anywhere and run cursor-shuffle.exe
 ```
 
 ### Linux (AppImage)
 ```bash
-chmod +x Cursor_Shuffle-1.1.0-x86_64.AppImage
-./Cursor_Shuffle-1.1.0-x86_64.AppImage
+chmod +x Cursor_Shuffle-1.0.1-x86_64.AppImage
+./Cursor_Shuffle-1.0.1-x86_64.AppImage
 ```
 
 ### From Source (Linux / Windows)
@@ -61,7 +61,7 @@ Cursor Shuffle ships without bundled themes. The packs used most with this app a
 
 **Third-party aggregators (unofficial)**
 
-- **VSThemes:** [vsthemes.org/en/user/BLZ/](https://vsthemes.org/en/user/BLZ/) — a community archive that re-uploads BLZ's cursor sets. Use it only to look up which packs exist; credits/links inside Cursor Shuffle should point straight to the original posts on [X](https://x.com/BLZ_pixel) or Pixiv.
+- **VSThemes:** [vsthemes.org/en/cursors/anime/72070-vivian-zzz.html](https://vsthemes.org/en/cursors/anime/72070-vivian-zzz.html) — example community page listing a BLZ pack; use it to look up which packs exist, but link credit back to the original posts on [X](https://x.com/BLZ_pixel) or Pixiv.
 
 ---
 
@@ -123,8 +123,8 @@ In **Automation ▸ Pin a fixed cursor per role**: choose one pack for each of t
 
 | Method | Description |
 |---|---|
-| **NSIS Installer** | `Cursor_Shuffle_Setup_1.1.0_x64.exe` — per-user install to `%LOCALAPPDATA%\Cursor Shuffle`, Start Menu shortcut, optional desktop shortcut & autostart |
-| **Portable ZIP** | `Cursor_Shuffle_Portable_1.1.0_x64.zip` — extract anywhere, run `cursor-shuffle.exe`, no admin required |
+| **NSIS Installer** | `Cursor_Shuffle_Setup_1.0.1_x64.exe` — per-user install to `%LOCALAPPDATA%\Cursor Shuffle`, Start Menu shortcut, optional desktop shortcut & autostart |
+| **Portable ZIP** | `Cursor_Shuffle_Portable_1.0.1_x64.zip` — extract anywhere, run `cursor-shuffle.exe`, no admin required |
 | **From Source** | `.venv\Scripts\python.exe main.py` (requires PySide6) |
 
 **Data locations (Windows):**
@@ -137,8 +137,8 @@ In **Automation ▸ Pin a fixed cursor per role**: choose one pack for each of t
 ### Linux (AppImage)
 
 ```bash
-chmod +x Cursor_Shuffle-1.1.0-x86_64.AppImage
-./Cursor_Shuffle-1.1.0-x86_64.AppImage
+chmod +x Cursor_Shuffle-1.0.1-x86_64.AppImage
+./Cursor_Shuffle-1.0.1-x86_64.AppImage
 ```
 
 **First run from AppImage** installs a `.desktop` entry to `~/.local/share/applications` so it appears in the App Grid.
@@ -222,7 +222,6 @@ cursor_shuffle/
 | **No tray icon on GNOME** | Enable *App Indicator* extension or use "Minimize to Dock" close behavior |
 | **Windows import fails** | Ensure `.cur`/`.ani` files are valid; check `install.inf` format |
 | **Theme not in library** | Needs `index.theme` + `cursors/` folder; press *Refresh* after manual copy |
-| **AppImage won't start on FUSE3-only distro** | Run with `APPIMAGE_EXTRACT_AND_RUN=1 ./Cursor_Shuffle-*.AppImage` |
 
 ---
 

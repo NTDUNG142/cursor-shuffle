@@ -8,8 +8,8 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+from .randomizer import CANONICAL_ROLES
 from .xcursor import (
-    CANONICAL_ROLES,
     extract_preview_frames,
     get_system_theme_dirs,
     get_user_theme_dirs,

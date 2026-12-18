@@ -15,7 +15,7 @@ Unicode True
 !define APP_ID "io.github.tx207.cursor-shuffle"
 !define PUBLISHER "tx207"
 !define WEBSITE "https://github.com/tx207/cursor-shuffle"
-!define VERSION "1.1.0"
+!define VERSION "1.0.1"
 !define ARCH "x64"
 
 !ifndef OUTPUT
@@ -61,7 +61,7 @@ RequestExecutionLevel user
 ; Version & Metadata (after MUI_LANGUAGE so ${LANG_ENGLISH} is defined)
 ;--------------------------------------------------------------------
 !ifndef VI_VERSION
-    !define VI_VERSION "1.1.0.0"
+    !define VI_VERSION "1.0.1.0"
 !endif
 VIProductVersion "${VI_VERSION}"
 VIFileVersion "${VI_VERSION}"
