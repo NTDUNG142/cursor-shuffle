@@ -11,7 +11,8 @@ import hashlib
 import shutil
 from pathlib import Path
 
-from .xcursor import CANONICAL_ROLES, extract_preview_frames, get_user_theme_dirs, load_theme_info
+from .randomizer import CANONICAL_ROLES
+from .xcursor import extract_preview_frames, get_user_theme_dirs, load_theme_info
 
 
 SCALABLE_THEME_DIR = Path.home() / ".local" / "share" / "icons" / "cursor-shuffle-scalable"

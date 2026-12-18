@@ -8,7 +8,7 @@ from pathlib import Path
 APP_ID = "io.github.tx207.cursor-shuffle"
 APP_NAME = "Cursor Shuffle"
 APP_SLUG = "cursor-shuffle"
-_FALLBACK_VERSION = "1.1.0"
+_FALLBACK_VERSION = "1.0.1"
 _RELEASE_VERSION = ""
 
 

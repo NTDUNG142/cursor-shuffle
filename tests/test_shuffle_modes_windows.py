@@ -979,7 +979,8 @@ class TestBlzGuideAndVersion(unittest.TestCase):
                 "https://x.com/BLZ_pixel",
                 "https://www.pixiv.net/users/5180178",
                 "https://ko-fi.com/blz_404",
-                "https://vsthemes.org/en/user/BLZ/",
+                "https://ko-fi.com/blz_404/shop",
+                "https://vsthemes.org/en/cursors/anime/72070-vivian-zzz.html",
             ],
         )
         keys = [key for key, _url in BLZ_DOWNLOAD_LINKS]

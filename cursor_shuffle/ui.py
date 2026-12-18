@@ -428,6 +428,90 @@ class CursorPreviewTile(QFrame):
         super().mousePressEvent(event)
 
 
+BLZ_DOWNLOAD_LINKS: tuple[tuple[str, str], ...] = (
+    ("blz_link_x", "https://x.com/BLZ_pixel"),
+    ("blz_link_pixiv", "https://www.pixiv.net/users/5180178"),
+    ("blz_link_kofi", "https://ko-fi.com/blz_404"),
+    ("blz_link_kofi_shop", "https://ko-fi.com/blz_404/shop"),
+    ("blz_link_vsthemes", "https://vsthemes.org/en/cursors/anime/72070-vivian-zzz.html"),
+)
+BLZ_OFFICIAL_LINK_KEYS = frozenset({"blz_link_x", "blz_link_pixiv"})
+
+
+class BlzGuideDialog(QDialog):
+    """Guide users to BLZ cursor packs and explain how to import them."""
+
+    def __init__(self, parent: QWidget | None = None, i18n: Translator | None = None) -> None:
+        super().__init__(parent)
+        self.i18n = i18n
+        self.setWindowTitle(self._tr("blz_guide_title"))
+        self.setModal(False)
+        self.resize(560, 0)
+
+        layout = QVBoxLayout(self)
+        layout.setSpacing(12)
+
+        intro = QLabel(self._tr("blz_guide_intro"))
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+
+        def add_section(key: str) -> None:
+            label = QLabel(self._tr(key))
+            label.setStyleSheet("font-weight: 600;")
+            layout.addWidget(label)
+
+        def add_link(name_key: str, url: str, highlight: bool = False) -> None:
+            row = QHBoxLayout()
+            text_column = QVBoxLayout()
+            name_label = QLabel(self._tr(name_key))
+            name_label.setStyleSheet("font-weight: 600;")
+            description_label = QLabel(self._tr(f"{name_key}_desc"))
+            description_label.setObjectName("mutedText")
+            description_label.setWordWrap(True)
+            text_column.addWidget(name_label)
+            text_column.addWidget(description_label)
+            row.addLayout(text_column, 1)
+
+            open_button = QPushButton(self._tr("blz_guide_open"))
+            if highlight:
+                open_button.setStyleSheet(
+                    "padding: 5px 12px; font-size: 12px; font-weight: 700; "
+                    "background: #e11d48; color: #ffffff; border-radius: 6px;"
+                )
+            else:
+                open_button.setStyleSheet("padding: 5px 12px; font-size: 12px;")
+            open_button.clicked.connect(
+                lambda _checked=False, target=url: QDesktopServices.openUrl(QUrl(target))
+            )
+            row.addWidget(open_button)
+            layout.addLayout(row)
+
+        add_section("blz_section_official")
+        for name_key, url in BLZ_DOWNLOAD_LINKS:
+            if name_key in BLZ_OFFICIAL_LINK_KEYS:
+                add_link(name_key, url)
+
+        add_section("blz_section_third_party")
+        for name_key, url in BLZ_DOWNLOAD_LINKS:
+            if name_key not in BLZ_OFFICIAL_LINK_KEYS:
+                add_link(name_key, url, highlight=(name_key == "blz_link_kofi_shop"))
+
+        howto = QLabel(self._tr("blz_howto"))
+        howto.setWordWrap(True)
+        layout.addWidget(howto)
+
+        close_button = QPushButton(self._tr("blz_guide_close"))
+        close_button.setObjectName("accentBtn")
+        close_button.clicked.connect(self.accept)
+        button_row = QHBoxLayout()
+        button_row.addStretch()
+        button_row.addWidget(close_button)
+        layout.addLayout(button_row)
+
+    def _tr(self, key: str) -> str:
+        return self.i18n.tr(key) if self.i18n is not None else key
+
+
 # ---------------------------------------------------------------------------
 # Main Window
 # ---------------------------------------------------------------------------
@@ -473,12 +557,14 @@ class MainWindow(QMainWindow):
         self._shuffle_timer: QTimer | None = None
         self._idle_timer: QTimer | None = None
         self._click_counter = 0
+        self._blz_guide_dialog: BlzGuideDialog | None = None
 
         self._init_ipc()
         self._init_ui()
         self._load_themes()
         self._apply_settings_to_ui()
         self._start_background_tasks()
+        QTimer.singleShot(600, self._maybe_show_blz_guide_first_run)
 
         if start_hidden:
             self.hide()
@@ -893,6 +979,8 @@ class MainWindow(QMainWindow):
         tray_menu.addAction(tr("shuffle_now"), lambda: self._shuffle_now(force=False))
         tray_menu.addSeparator()
         tray_menu.addAction(tr("apply_theme"), self._show_and_apply)
+        tray_menu.addSeparator()
+        tray_menu.addAction(tr("import_blz_guide"), self._show_blz_guide)
         tray_menu.addSeparator()
         tray_menu.addAction("&Quit", QCoreApplication.instance().quit)
         self.tray.setContextMenu(tray_menu)
@@ -1329,7 +1417,27 @@ class MainWindow(QMainWindow):
                 self._toast_manager.show_toast(tr("backup_failed") + f": {msg}", "error")
 
     def _show_blz_guide(self) -> None:
-        QDesktopServices.openUrl(QUrl("https://github.com/tx207/cursor-shuffle#blz-cursor-packs--where-to-download"))
+        if self._blz_guide_dialog is not None:
+            self._blz_guide_dialog.show()
+            self._blz_guide_dialog.raise_()
+            self._blz_guide_dialog.activateWindow()
+            return
+
+        dialog = BlzGuideDialog(self, i18n=self._translator)
+        self._blz_guide_dialog = dialog
+
+        def mark_seen(_result: int) -> None:
+            if not self._settings.get("blz_guide_seen", False):
+                self._settings["blz_guide_seen"] = True
+                save_settings_file(self._settings)
+            self._blz_guide_dialog = None
+
+        dialog.finished.connect(mark_seen)
+        dialog.show()
+
+    def _maybe_show_blz_guide_first_run(self) -> None:
+        if not self._settings.get("blz_guide_seen", False):
+            self._show_blz_guide()
 
     def _show_about(self) -> None:
         tag = f"v{APP_VERSION}"
